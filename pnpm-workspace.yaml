@@ -1,0 +1,6 @@
+packages:
+  - '.'
+
+allowBuilds:
+  # Portable NSIS packaging does not use the Squirrel installer.
+  electron-winstaller: false

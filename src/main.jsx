@@ -1,0 +1,417 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { BookOpen, FolderOpen, Download, SlidersHorizontal, ChevronDown, ChevronLeft, ChevronRight, Play, Pause, Minus, Plus, Check, X, Pencil, FileText, ArrowUp, ArrowDown, Sparkles, StickyNote, Focus, Sun, Moon, Monitor, RotateCcw } from 'lucide-react';
+import { openPdf, exportTextPdf, exportPdfWithNotes } from './lib/pdf';
+import { clampSpeed, getPixelSpeed, adaptSpeed, shouldAdapt } from './lib/adaptive.mjs';
+import { clampZoom, zoomFromWheel, recognizeZoomKey } from './lib/zoom.mjs';
+import { anchoredScrollTop, itemOffsetRatio, normalizeReadingPosition, scrollProgress, scrollTopFromProgress } from './lib/reading-position.mjs';
+import { sample } from './sample';
+import '@fontsource/inter/400.css';
+import '@fontsource/inter/500.css';
+import '@fontsource/inter/600.css';
+import '@fontsource/lora/400.css';
+import '@fontsource/lora/500.css';
+import './style.css';
+import './reading-controls.css';
+
+const themes = [{ id: 'light', name: 'Aydınlık', icon: Sun }, { id: 'sepia', name: 'Kâğıt', icon: BookOpen }, { id: 'dark', name: 'Gece', icon: Moon }];
+const initialSettings = (() => { try { return JSON.parse(localStorage.getItem('akis.settings') || '{}'); } catch { return {}; } })();
+const words = (text) => text.trim().split(/\s+/u).filter(Boolean).length;
+const baseName = (name) => name.replace(/\.[^.]+$/, '');
+const isEditable = (target) => target?.closest?.('input, textarea, select, [contenteditable="true"], [role="slider"]');
+const isTextEntry = (target) => target?.closest?.('input:not([type="range"]), textarea, select, [contenteditable="true"]');
+const iconButton = (icon, props = {}) => <button className="icon-button" {...props}>{icon}</button>;
+
+function PdfPage({ pdf, number, initialRatio = 1.414 }) {
+  const holder = useRef(null), canvas = useRef(null);
+  const [visible, setVisible] = useState(false), [ratio, setRatio] = useState(initialRatio), [error, setError] = useState(''), [width, setWidth] = useState(0);
+  useEffect(() => {
+    const observer = new IntersectionObserver(([entry]) => { setVisible(entry.isIntersecting); }, { root: document.querySelector('.reading-viewport'), rootMargin: '650px' });
+    observer.observe(holder.current);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    const observer = new ResizeObserver(() => setWidth(holder.current.clientWidth));
+    observer.observe(holder.current);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!visible || !width) return;
+    let canceled = false, task;
+    (async () => {
+      const page = await pdf.getPage(number);
+      if (canceled) return;
+      const raw = page.getViewport({ scale: 1 });
+      setRatio(raw.height / raw.width);
+      const viewport = page.getViewport({ scale: width / raw.width });
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.current.width = Math.ceil(viewport.width * dpr);
+      canvas.current.height = Math.ceil(viewport.height * dpr);
+      task = page.render({ canvasContext: canvas.current.getContext('2d'), viewport, transform: [dpr, 0, 0, dpr, 0, 0] });
+      await task.promise;
+    })().catch((err) => { if (!canceled && err.name !== 'RenderingCancelledException') setError('Bu sayfa görüntülenemedi.'); });
+    return () => { canceled = true; task?.cancel(); if (canvas.current) { canvas.current.width = 0; canvas.current.height = 0; } };
+  }, [pdf, number, visible, width]);
+  return <div ref={holder} className="pdf-page" data-page={number} style={{ aspectRatio: `1 / ${ratio}` }}><canvas ref={canvas}/>{error && <p>{error}</p>}<span className="page-label">{number}</span></div>;
+}
+
+function App() {
+  const [doc, setDoc] = useState({ name: 'Yavaşlamanın küçük bir sanatı.txt', type: 'text', text: sample, example: true, notes: [] });
+  const [mode, setMode] = useState('read'), [dirty, setDirty] = useState(false);
+  const [theme, setTheme] = useState(themes.some(t => t.id === initialSettings.theme) ? initialSettings.theme : 'light');
+  const [fontSize, setFontSize] = useState(Math.min(32, Math.max(16, initialSettings.fontSize || 20)));
+  const [font, setFont] = useState(initialSettings.font === 'sans' ? 'sans' : 'serif');
+  const [speed, setSpeed] = useState(clampSpeed(initialSettings.speed || 180)), [adaptive, setAdaptive] = useState(initialSettings.adaptive !== false);
+  const [running, setRunning] = useState(false), [settings, setSettings] = useState(true), [focus, setFocus] = useState(false);
+  const [playerIdle, setPlayerIdle] = useState(false);
+  const [zoom, setZoom] = useState(100), [progress, setProgress] = useState(0), [currentPage, setCurrentPage] = useState(1);
+  const [toast, setToast] = useState(''), [busy, setBusy] = useState(false), [saveMenu, setSaveMenu] = useState(false);
+  const [pendingFile, setPendingFile] = useState(null), [showUnsaved, setShowUnsaved] = useState(false);
+  const [noteDialog, setNoteDialog] = useState(false), [noteText, setNoteText] = useState(''), [notePage, setNotePage] = useState(1);
+  const viewport = useRef(null), article = useRef(null), input = useRef(null), lastAdapt = useRef(null), toastTimer = useRef(null), controlsTimer = useRef(null), positionTimer = useRef(null);
+  const actions = useRef({});
+  const savedText = useRef(sample), savedNotes = useRef('[]');
+  const operation = useRef(false), documentToken = useRef(null), pendingRestore = useRef(null), restoringPosition = useRef(false);
+  const modeRef = useRef(mode), capturePositionRef = useRef(null), restoreSequence = useRef(0);
+  modeRef.current = mode;
+  const count = words(doc.text), minutes = Math.max(1, Math.ceil(count / speed));
+  const notify = (message) => { setToast(message); clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToast(''), 4500); };
+  const wakeControls = () => {
+    setPlayerIdle(false);
+    clearTimeout(controlsTimer.current);
+    if (running) controlsTimer.current = setTimeout(() => setPlayerIdle(true), 3000);
+  };
+  useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem('akis.settings', JSON.stringify({ theme, fontSize, font, speed, adaptive })); }, [theme, fontSize, font, speed, adaptive]);
+  useEffect(() => { window.desktop?.setDirty(dirty); }, [dirty]);
+  useEffect(() => { document.title = `${baseName(doc.name)} · Akış`; }, [doc.name]);
+  useEffect(() => () => { clearTimeout(toastTimer.current); clearTimeout(positionTimer.current); }, []);
+  useEffect(() => { if (mode === 'edit') setRunning(false); }, [mode]);
+  useEffect(() => {
+    wakeControls();
+    return () => clearTimeout(controlsTimer.current);
+  }, [running, focus, doc.name, mode]);
+  const captureReadingPosition = () => {
+    const el = viewport.current;
+    if (!el || mode !== 'read') return null;
+    const position = { type: doc.type, progress: scrollProgress(el.scrollTop, el.scrollHeight, el.clientHeight), zoom };
+    const viewportRect = el.getBoundingClientRect();
+    const anchorY = viewportRect.top + el.clientHeight * 0.3;
+    const selector = doc.type === 'pdf' ? '[data-page]' : '[data-reading-block]';
+    const item = [...el.querySelectorAll(selector)].find(element => element.getBoundingClientRect().bottom > anchorY);
+    if (item) {
+      const rect = item.getBoundingClientRect();
+      if (doc.type === 'pdf') {
+        position.page = Number(item.dataset.page);
+        position.pageOffset = itemOffsetRatio(anchorY, rect.top, rect.height);
+      } else {
+        position.block = Number(item.dataset.readingBlock);
+        position.blockOffset = itemOffsetRatio(anchorY, rect.top, rect.height);
+      }
+    }
+    return normalizeReadingPosition(position);
+  };
+  capturePositionRef.current = captureReadingPosition;
+  const saveReadingPosition = (token = documentToken.current) => {
+    const position = capturePositionRef.current?.();
+    if (!position || !token || token !== documentToken.current) return;
+    if (position.page) setCurrentPage(position.page);
+    window.desktop?.updateDocumentPosition(token, position);
+  };
+  const flushReadingPosition = () => {
+    clearTimeout(positionTimer.current);
+    positionTimer.current = null;
+    const token = documentToken.current;
+    const position = capturePositionRef.current?.();
+    if (!position || !token || token !== documentToken.current) return;
+    if (position.page) setCurrentPage(position.page);
+    if (window.desktop?.flushDocumentPosition) window.desktop.flushDocumentPosition(token, position);
+    else window.desktop?.updateDocumentPosition(token, position);
+  };
+  const schedulePositionSave = () => {
+    if (restoringPosition.current || positionTimer.current || !documentToken.current || mode !== 'read') return;
+    const token = documentToken.current;
+    positionTimer.current = setTimeout(() => {
+      positionTimer.current = null;
+      if (modeRef.current === 'read' && token === documentToken.current) saveReadingPosition(token);
+    }, 300);
+  };
+  const onScroll = () => {
+    const el = viewport.current;
+    const max = el.scrollHeight - el.clientHeight;
+    setProgress(max > 0 ? Math.round(el.scrollTop / max * 100) : 100);
+    schedulePositionSave();
+  };
+  useEffect(() => { const timer = setTimeout(onScroll, 100); return () => clearTimeout(timer); }, [doc, fontSize, font, zoom, mode, settings]);
+  useEffect(() => () => {
+    clearTimeout(positionTimer.current);
+    positionTimer.current = null;
+  }, [doc.name, mode]);
+  useEffect(() => {
+    const sequence = ++restoreSequence.current;
+    const saved = pendingRestore.current;
+    if (!saved || mode !== 'read') {
+      restoringPosition.current = false;
+      return;
+    }
+    restoringPosition.current = true;
+    let firstFrame, secondFrame;
+    const apply = () => {
+      if (sequence !== restoreSequence.current) return;
+      const el = viewport.current;
+      if (!el) return;
+      const maximumScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      const selector = saved.type === 'pdf' && saved.page
+        ? `[data-page="${saved.page}"]`
+        : saved.type === 'text' && Number.isInteger(saved.block)
+          ? `[data-reading-block="${saved.block}"]`
+          : null;
+      const item = selector ? el.querySelector(selector) : null;
+      if (item) {
+        const viewportRect = el.getBoundingClientRect();
+        const itemRect = item.getBoundingClientRect();
+        el.scrollTop = anchoredScrollTop({
+          currentScrollTop: el.scrollTop,
+          viewportTop: viewportRect.top,
+          viewportHeight: el.clientHeight,
+          itemTop: itemRect.top,
+          itemHeight: itemRect.height,
+          itemOffset: saved.type === 'pdf' ? saved.pageOffset : saved.blockOffset,
+          maximumScroll,
+        });
+      } else {
+        el.scrollTop = scrollTopFromProgress(saved.progress, el.scrollHeight, el.clientHeight);
+      }
+      onScroll();
+    };
+    firstFrame = requestAnimationFrame(() => { secondFrame = requestAnimationFrame(apply); });
+    const settleTimer = setTimeout(() => {
+      if (sequence !== restoreSequence.current) return;
+      apply();
+      restoringPosition.current = false;
+      pendingRestore.current = null;
+      saveReadingPosition();
+    }, 450);
+    return () => {
+      if (sequence === restoreSequence.current) {
+        restoreSequence.current += 1;
+        restoringPosition.current = false;
+      }
+      cancelAnimationFrame(firstFrame);
+      cancelAnimationFrame(secondFrame);
+      clearTimeout(settleTimer);
+    };
+  }, [doc, mode, zoom, fontSize, font]);
+  useEffect(() => {
+    window.addEventListener('beforeunload', flushReadingPosition);
+    return () => window.removeEventListener('beforeunload', flushReadingPosition);
+  }, [doc, mode, zoom]);
+  useEffect(() => {
+    if (!running || mode !== 'read') return;
+    let frame, previous = null, position = viewport.current.scrollTop;
+    const tick = (now) => {
+      const el = viewport.current;
+      if (document.hidden) { previous = null; frame = requestAnimationFrame(tick); return; }
+      if (previous !== null) {
+        const delta = Math.min((now - previous) / 1000, .05);
+        if (Math.abs(el.scrollTop - position) > 1) position = el.scrollTop;
+        const px = getPixelSpeed(speed, { wordCount: count, contentHeight: el.scrollHeight, viewportHeight: el.clientHeight });
+        position = Math.min(el.scrollHeight - el.clientHeight, position + px * delta);
+        el.scrollTop = position;
+        if (el.scrollHeight <= el.clientHeight || position >= el.scrollHeight - el.clientHeight - 1) { setRunning(false); notify('Belgenin sonuna geldin.'); return; }
+      }
+      previous = now; frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [running, speed, count, mode]);
+  const adapt = (direction) => {
+    if (!running || !adaptive || !shouldAdapt(performance.now(), lastAdapt.current)) return;
+    lastAdapt.current = performance.now();
+    setSpeed(value => { const next = adaptSpeed(value, direction); notify(direction === 'backward' ? `Sana yetişmek için hız ${next} kelime/dk oldu.` : `Okuma hızı ${next} kelime/dk oldu.`); return next; });
+  };
+  const togglePlay = () => {
+    if (mode === 'edit') { notify('Otomatik kaydırma için Okuma görünümüne geç.'); return; }
+    if (!running && viewport.current.scrollTop >= viewport.current.scrollHeight - viewport.current.clientHeight - 1) viewport.current.scrollTop = 0;
+    setRunning(value => !value);
+  };
+  useEffect(() => {
+    const el = viewport.current;
+    const onZoomWheel = (event) => {
+      if (mode !== 'read' || showUnsaved || noteDialog || !(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      setZoom(value => zoomFromWheel(value, event.deltaY, event.deltaMode));
+    };
+    el.addEventListener('wheel', onZoomWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onZoomWheel);
+  }, [mode, showUnsaved, noteDialog]);
+  useEffect(() => {
+    const onKey = (event) => {
+      wakeControls();
+      if ((event.ctrlKey || event.metaKey) && ['o', 's'].includes(event.key.toLowerCase())) { if (!window.desktop || window.desktop.platform !== 'darwin') { event.preventDefault(); actions.current[event.key.toLowerCase() === 'o' ? 'open' : 'save'](); } return; }
+      if (isTextEntry(event.target) || showUnsaved || noteDialog) return;
+      if (event.key.toLowerCase() === 'f' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat) { event.preventDefault(); setFocus(value => !value); setSaveMenu(false); }
+      if (event.key === 'Escape') { setFocus(false); setSaveMenu(false); setRunning(false); }
+      if (event.code === 'Space' && !event.repeat && !event.target.closest('button')) { event.preventDefault(); togglePlay(); }
+      if (isEditable(event.target)) return;
+      const zoomDirection = recognizeZoomKey(event);
+      if (mode === 'read' && zoomDirection) { event.preventDefault(); setZoom(value => clampZoom(value + zoomDirection * 10)); }
+      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        event.preventDefault(); const direction = event.key === 'ArrowUp' ? -1 : 1;
+        const el = viewport.current, before = el.scrollTop;
+        el.scrollTop += direction * 80;
+        if (!event.repeat && el.scrollTop !== before) adapt(direction < 0 ? 'backward' : 'forward');
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [running, adaptive, mode, showUnsaved, noteDialog]);
+  useEffect(() => window.desktop?.onAction(action => actions.current[action]?.()), []);
+  const loadFile = async (file) => {
+    if (operation.current) return;
+    operation.current = true;
+    setBusy(true); setRunning(false); setSaveMenu(false);
+    let parsedPdf = null;
+    try {
+      let loadedText = '', nextDocument;
+      const bytes = new Uint8Array(file.bytes ?? await file.arrayBuffer());
+      if (bytes.length > 100 * 1024 * 1024) throw new Error('En fazla 100 MB büyüklüğünde belge açabilirsin.');
+      const extension = file.name.split('.').pop().toLowerCase();
+      if (!['pdf', 'txt', 'md', 'text'].includes(extension)) throw new Error('PDF, TXT veya Markdown dosyası seç.');
+      if (extension === 'pdf') {
+        const result = await openPdf(bytes);
+        parsedPdf = result.pdf;
+        loadedText = result.text;
+        nextDocument = { name: file.name, type: 'pdf', bytes, ...result, notes: [] };
+        if (!result.text.trim()) notify('Bu PDF taranmış olabilir. Sayfaları okuyabilirsin; metin çıkarma için OCR gerekir.');
+      } else {
+        let text = new TextDecoder('utf-8', { fatal: true });
+        try { text = text.decode(bytes); } catch { throw new Error('Bu metin UTF-8 biçiminde değil. Dosyayı UTF-8 olarak kaydedip tekrar aç.'); }
+        loadedText = text.replace(/^\uFEFF/, '');
+        nextDocument = { name: file.name, type: 'text', text: loadedText, notes: [] };
+      }
+      flushReadingPosition();
+      if (file.token && !await window.desktop?.confirmDocument(file.token)) throw new Error('Belge oturumu kaydedilemedi.');
+      const restored = normalizeReadingPosition(file.position);
+      clearTimeout(positionTimer.current);
+      positionTimer.current = null;
+      doc.pdf?.destroy();
+      parsedPdf = null;
+      documentToken.current = file.token || null;
+      pendingRestore.current = restored;
+      if (restored) setZoom(restored.zoom);
+      setDoc(nextDocument);
+      setDirty(false); setMode('read'); setCurrentPage(restored?.page || 1); lastAdapt.current = null;
+      savedText.current = loadedText; savedNotes.current = '[]';
+      viewport.current.scrollTop = 0;
+      return true;
+    } catch (error) {
+      try { await parsedPdf?.destroy(); } catch { /* Keep the opening error. */ }
+      if (file.token) await window.desktop?.discardDocument(file.token);
+      notify(error.message || 'Dosya açılamadı.');
+      return false;
+    }
+    finally { operation.current = false; setBusy(false); }
+  };
+  useEffect(() => {
+    if (!window.desktop?.restoreDocument) return;
+    let cancelled = false;
+    (async () => {
+      operation.current = true; setBusy(true);
+      let restored;
+      try { restored = await window.desktop.restoreDocument(); }
+      catch { /* A missing or unreadable previous file falls back to the sample. */ }
+      finally { operation.current = false; setBusy(false); }
+      if (!cancelled && restored && await loadFile(restored)) notify('Son belgeni kaldığın yerden açtım.');
+    })();
+    return () => { cancelled = true; };
+  }, []);
+  const requestFile = async (file) => {
+    if (operation.current) return;
+    if (dirty) { setRunning(false); setPendingFile(file || 'dialog'); setShowUnsaved(true); return; }
+    if (file && window.desktop?.openDroppedDocument) {
+      operation.current = true; setBusy(true);
+      let selected;
+      try { selected = await window.desktop.openDroppedDocument(file); } catch (err) { notify(err.message); }
+      finally { operation.current = false; setBusy(false); }
+      if (selected) await loadFile(selected);
+    }
+    else if (file) await loadFile(file);
+    else if (window.desktop) {
+      operation.current = true; setBusy(true);
+      let selected;
+      try { selected = await window.desktop.openDocument(); } catch (err) { notify(err.message); }
+      finally { operation.current = false; setBusy(false); }
+      if (selected) await loadFile(selected);
+    }
+    else input.current.click();
+  };
+  const persist = async (format = doc.type === 'pdf' && mode === 'read' ? 'original' : 'txt') => {
+    if (operation.current) return false;
+    operation.current = true;
+    setSaveMenu(false); setBusy(true);
+    try {
+      let bytes, extension, name;
+      if (format === 'original') { bytes = doc.notes.length ? await exportPdfWithNotes(doc.bytes, doc.notes) : doc.bytes; extension = 'pdf'; name = doc.notes.length ? `${baseName(doc.name)}-notlar.pdf` : doc.name; }
+      else if (format === 'pdf') { bytes = await exportTextPdf(doc.text, baseName(doc.name)); extension = 'pdf'; name = `${baseName(doc.name)}-duzenlenmis.pdf`; }
+      else { bytes = new TextEncoder().encode(doc.text); extension = doc.name.endsWith('.md') ? 'md' : 'txt'; name = `${baseName(doc.name)}.${extension}`; }
+      let saved;
+      if (window.desktop) saved = await window.desktop.saveDocument({ bytes, name, extension });
+      else { const url = URL.createObjectURL(new Blob([bytes])); const a = document.createElement('a'); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 3000); saved = { name }; }
+      if (saved) {
+        if (format === 'original') savedNotes.current = JSON.stringify(doc.notes);
+        else savedText.current = doc.text;
+        setDirty(doc.text !== savedText.current || JSON.stringify(doc.notes) !== savedNotes.current);
+        notify(`${saved.name} kaydedildi.`); return true;
+      }
+      return false;
+    } catch (error) { notify(error.message || 'Dosya kaydedilemedi.'); return false; }
+    finally { operation.current = false; setBusy(false); }
+  };
+  actions.current = { open: () => requestFile(), save: () => persist() };
+  const resolveUnsaved = async (save) => {
+    if (save) {
+      if (doc.text !== savedText.current && !await persist('txt')) return;
+      if (JSON.stringify(doc.notes) !== savedNotes.current && !await persist('original')) return;
+    }
+    setShowUnsaved(false);
+    const next = pendingFile; setPendingFile(null);
+    if (next === 'dialog') {
+      if (window.desktop) { try { const selected = await window.desktop.openDocument(); if (selected) await loadFile(selected); } catch (err) { notify(err.message); } }
+      else input.current.click();
+    } else if (next && window.desktop?.openDroppedDocument) {
+      try { const selected = await window.desktop.openDroppedDocument(next); if (selected) await loadFile(selected); }
+      catch (err) { notify(err.message); }
+    } else if (next) loadFile(next);
+  };
+  const paragraphs = doc.text.split(/\n\s*\n/u);
+  const first = paragraphs[0] || '';
+  const hasTitle = first.length < 120 && !first.includes('\n');
+  const readingBlocks = paragraphs.slice(hasTitle ? 1 : 0);
+  const focusControlsIdle = focus && mode === 'read' && running && playerIdle;
+  const addNote = () => { if (!noteText.trim()) return; setDoc(value => ({ ...value, notes: [...value.notes, { page: notePage, text: noteText.trim() }] })); setDirty(true); setNoteDialog(false); setNoteText(''); notify('Not eklendi. Kaydedilen PDF’nin sonundaki Notlar bölümünde yer alacak.'); };
+  return <div className={`app ${focus ? 'focused' : ''} ${focusControlsIdle ? 'focus-controls-idle' : ''} ${settings ? 'has-settings' : ''} ${window.desktop?.platform === 'darwin' ? 'mac' : ''}`} onPointerMoveCapture={wakeControls} onPointerDownCapture={wakeControls} onWheelCapture={wakeControls}>
+    <header className="app-header">
+      <div className="brand"><span className="brand-icon"><BookOpen size={23} strokeWidth={1.7}/></span><span>akış<span className="brand-dot">.</span></span></div>
+      <div className="current-document"><FileText size={16}/><span>{doc.name}</span>{dirty && <span className="dirty-dot" title="Kaydedilmemiş değişiklikler"/>}{doc.example && <span className="example-badge">Örnek belge</span>}</div>
+      <div className="header-actions"><button className="button open-button" onClick={() => requestFile()} disabled={busy}><FolderOpen size={17}/><span>Dosya aç</span><kbd>{window.desktop?.platform === 'win32' ? 'Ctrl O' : '⌘ O'}</kbd></button><div className="save-wrapper"><button className="button primary save-button" onClick={() => setSaveMenu(!saveMenu)} disabled={busy}><Download size={16}/><span>Kaydet</span><ChevronDown size={14}/></button>{saveMenu && <><button className="menu-dismiss" aria-label="Menüyü kapat" onClick={() => setSaveMenu(false)}/><div className="save-menu">{doc.type === 'pdf' && <button onClick={() => persist('original')}>PDF’yi {doc.notes.length ? 'notlarla ' : ''}kaydet</button>}<button onClick={() => persist('txt')}>Metin dosyası olarak kaydet</button><button onClick={() => persist('pdf')}>Metni PDF olarak kaydet</button></div></>}</div></div>
+    </header>
+      <div className="workspace-toolbar"><div className="view-switch"><button className={mode === 'read' ? 'active' : ''} onClick={() => setMode('read')}><BookOpen size={16}/>Okuma</button><button className={mode === 'edit' ? 'active' : ''} disabled={doc.type === 'pdf' && !doc.text.trim()} onClick={() => { flushReadingPosition(); setMode('edit'); }}><Pencil size={15}/>{doc.type === 'pdf' ? 'Metni düzenle' : 'Düzenle'}</button></div><div className="toolbar-meta">{doc.type === 'pdf' ? `${doc.pdf.numPages} sayfa` : `${count.toLocaleString('tr-TR')} kelime`}<span>·</span>yaklaşık {minutes} dk</div><div className="toolbar-actions">{doc.type === 'pdf' && <button className="text-button" disabled={busy || doc.isEncrypted} title={doc.isEncrypted ? 'Şifreli PDF’ye not eklenemiyor.' : undefined} onClick={() => { setNotePage(currentPage); setNoteDialog(true); setRunning(false); }}><StickyNote size={16}/>Not ekle{doc.notes.length > 0 && <span className="count-badge">{doc.notes.length}</span>}</button>}{iconButton(<Focus size={18}/>, { title: 'Odak modu (F)', 'aria-label': 'Odak modu', onClick: () => setFocus(!focus), className: `icon-button ${focus ? 'selected' : ''}` })}<button className={`button settings-button ${settings ? 'selected' : ''}`} onClick={() => setSettings(!settings)}><SlidersHorizontal size={16}/><span>Görünüm</span></button></div></div>
+    <main className="workspace">
+      <section className="reader-area"><div className="reading-viewport" ref={viewport} onScroll={onScroll} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); const file = event.dataTransfer.files[0]; if (file) requestFile(file); }}>
+        {mode === 'edit' ? <div className="editor-card"><div className="editor-heading"><Pencil size={16}/><span>Metin düzenleyici</span><span className="editor-state">{dirty ? 'Kaydedilmemiş değişiklikler' : 'Düzenlemeye hazır'}</span></div>{doc.type === 'pdf' && <div className="edit-notice">Çıkarılan metni düzenliyorsun. PDF olarak kaydedildiğinde yeni bir sayfa düzeni oluşturulur; özgün PDF ayrıca korunur.</div>}<textarea disabled={busy} aria-label="Belge metni" className="text-editor" spellCheck={false} value={doc.text} onChange={event => { setDoc(value => ({ ...value, text: event.target.value })); setDirty(true); }} style={{ fontSize, fontFamily: font === 'serif' ? 'Lora, Georgia, serif' : 'Inter, sans-serif' }}/></div> : doc.type === 'pdf' ? <div ref={article} className="pdf-stack" style={{ width: `calc(min(640px, 100%) * ${zoom / 100})` }}>{Array.from({ length: doc.pdf.numPages }, (_, i) => <PdfPage key={`${doc.name}-${i}`} pdf={doc.pdf} number={i + 1} initialRatio={doc.pageRatios?.[i]}/>)}</div> : <article ref={article} className={`reading-paper ${font}`} style={{ '--reading-size': `${fontSize}px`, zoom: zoom / 100 }}><div className="document-eyebrow"><span>{doc.example ? 'BİRKAÇ DAKİKA, KENDİN İÇİN' : 'OKUMA ALANI'}</span><span>{doc.name.endsWith('.md') ? 'MD' : 'TXT'}</span></div><h1 data-reading-block="0">{hasTitle ? first.replace(/^#+\s*/, '') : baseName(doc.name)}</h1>{readingBlocks.map((paragraph, i) => paragraph.startsWith('#') ? <h2 data-reading-block={i + 1} key={i}>{paragraph.replace(/^#+\s*/, '')}</h2> : <p data-reading-block={i + 1} className={doc.example && i === 0 ? 'document-intro' : ''} key={i}>{paragraph}</p>)}<div className="document-end"><span/> <BookOpen size={19}/> <span/></div></article>}
+      </div>
+      {mode === 'read' && <aside className={`speed-rail ${running && playerIdle ? 'is-idle' : ''}`} aria-label="Hız kontrolü" onPointerEnter={wakeControls} onPointerMove={wakeControls} onPointerLeave={wakeControls} onPointerDown={wakeControls} onFocus={wakeControls}><div className="speed-rail-value"><strong>{speed}</strong><span>kelime/dk</span></div><input className="speed-rail-slider" aria-label="Hız sürgüsü" aria-valuetext={`${speed} kelime/dakika`} type="range" min="60" max="450" step="5" value={speed} disabled={busy} onChange={event => { setSpeed(clampSpeed(event.target.value)); lastAdapt.current = null; wakeControls(); }} style={{ '--range-progress': `${(speed - 60) / 390 * 100}%` }}/><span className="speed-rail-hint">Hız</span></aside>}
+      <div className="reader-footer"><span>{doc.type === 'pdf' && mode === 'read' ? `Sayfa ${currentPage} / ${doc.pdf.numPages}` : 'Kendi ritminde oku.'}{mode === 'read' && ` · %${Math.round(zoom)}`}</span><div className="reading-progress"><div className="progress-track"><span style={{ width: `${progress}%` }}/></div><span>%{progress}</span></div></div></section>
+      {settings && <aside className="settings-panel"><div className="panel-header"><div><span className="overline">SANA GÖRE</span><h2>Okuma ayarları</h2></div>{iconButton(<X size={17}/>, { 'aria-label': 'Ayarları kapat', onClick: () => setSettings(false) })}</div><section className="setting-group"><label>Tema</label><div className="theme-options">{themes.map(({ id, name, icon: Icon }) => <button key={id} className={`theme-option ${theme === id ? 'active' : ''}`} onClick={() => setTheme(id)} aria-pressed={theme === id}><span className={`theme-preview ${id}`}><span>Aa</span>{theme === id && <i><Check size={11}/></i>}</span><span>{name}</span></button>)}</div></section><section className="setting-group"><label>{doc.type === 'pdf' && mode === 'read' ? 'Sayfa yakınlaştırma' : 'Yazı boyutu'}<span>{doc.type === 'pdf' && mode === 'read' ? `%${Math.round(zoom)}` : `${fontSize} px`}</span></label><div className="size-control"><button aria-label="Küçült" onClick={() => doc.type === 'pdf' && mode === 'read' ? setZoom(value => clampZoom(value - 10)) : setFontSize(Math.max(16, fontSize - 1))}><Minus size={17}/></button><span>{doc.type === 'pdf' && mode === 'read' ? `${Math.round(zoom)}%` : <><span className="small-a">A</span><span className="big-a">A</span></>}</span><button aria-label="Büyüt" onClick={() => doc.type === 'pdf' && mode === 'read' ? setZoom(value => clampZoom(value + 10)) : setFontSize(Math.min(32, fontSize + 1))}><Plus size={17}/></button></div>{(doc.type !== 'pdf' || mode === 'edit') && <><label className="font-label">Yazı tipi</label><div className="font-options"><button className={font === 'serif' ? 'active serif-font' : 'serif-font'} onClick={() => setFont('serif')}>Kitap <span>Lora</span></button><button className={font === 'sans' ? 'active' : ''} onClick={() => setFont('sans')}>Sade <span>Inter</span></button></div></>}</section><section className="setting-group scroll-settings"><label>Otomatik kaydırma<span className="tiny-icon"><Sparkles size={15}/></span></label><div className="speed-value"><strong>{speed}</strong><span>kelime / dakika</span></div><input aria-label="Okuma hızı" type="range" min="60" max="450" step="5" value={speed} onChange={event => { setSpeed(clampSpeed(event.target.value)); lastAdapt.current = null; wakeControls(); }} style={{ '--range-progress': `${(speed - 60) / 390 * 100}%` }}/><div className="range-labels"><span>Yavaş</span><span>Hızlı</span></div><div className="adaptive-toggle"><div><span>Hızıma uyum sağla</span><small>Yalnızca yön tuşlarıyla değişir.</small></div><button role="switch" aria-checked={adaptive} aria-label="Hızıma uyum sağla" className={`switch ${adaptive ? 'on' : ''}`} onClick={() => setAdaptive(!adaptive)}><span/></button></div><div className="adaptive-tip"><ArrowUp size={16}/><p>↑ yavaşlatır, ↓ hızlandırır. <strong>Fare ve trackpad kaydırması hızı değiştirmez.</strong></p></div></section><div className="keyboard-guide"><span>KÜÇÜK KISAYOLLAR</span><div><span>Başlat / duraklat</span><kbd>Boşluk</kbd></div><div><span>Geri / ileri</span><span className="key-pair"><kbd>↑</kbd><kbd>↓</kbd></span></div><div><span>Odak modu</span><kbd>F</kbd></div><div><span>Yakınlaştır / uzaklaştır</span><span className="key-pair"><kbd>+</kbd><kbd>−</kbd></span></div></div><div className="local-note"><Monitor size={15}/><span>Dosyaların bu cihazda kalır.</span></div></aside>}
+    </main>
+    <div className={`player ${running && playerIdle ? 'is-idle' : ''}`} onPointerEnter={wakeControls} onPointerMove={wakeControls} onPointerLeave={wakeControls} onPointerDown={wakeControls} onFocus={wakeControls}><button className={`play-button ${running ? 'playing' : ''}`} aria-label={running ? 'Duraklat' : 'Otomatik kaydırmayı başlat'} onClick={togglePlay} disabled={busy || mode === 'edit'}>{running ? <Pause size={18} fill="currentColor"/> : <Play size={18} fill="currentColor"/>}</button><div className="player-title"><strong>{running ? 'Akış devam ediyor' : 'Otomatik kaydırma'}</strong><span>{running ? 'Ritmine ayak uyduruyor.' : 'Arkana yaslan, okumaya devam et.'}</span></div><span className="player-divider"/><span className="player-speed">{speed}<small>kelime/dk</small></span>{adaptive && <span className="adaptive-badge"><Sparkles size={13}/>Uyarlanabilir</span>}</div>
+    {focus && <button className="exit-focus button" onClick={() => setFocus(false)}><Focus size={17}/>Odak modundan çık</button>}
+    {toast && <div className="toast" role="status"><Check size={17}/><span>{toast}</span>{iconButton(<X size={15}/>, { 'aria-label': 'Bildirimi kapat', onClick: () => setToast('') })}</div>}
+    {busy && <div className="busy-indicator" role="status">Belge hazırlanıyor…</div>}
+    {showUnsaved && <div className="modal-backdrop"><div className="modal" role="dialog" aria-modal="true" aria-labelledby="unsaved-title"><span className="modal-icon"><FileText size={24}/></span><h2 id="unsaved-title">Değişikliklerin kaydedilmedi</h2><p>Başka bir belge açmadan önce metnini veya notlarını kaydedebilirsin.</p><div className="modal-actions"><button className="button" onClick={() => { setShowUnsaved(false); setPendingFile(null); }}>Vazgeç</button><button className="button" onClick={() => resolveUnsaved(false)}>Kaydetmeden aç</button><button className="button primary" onClick={() => resolveUnsaved(true)} disabled={busy}>Kaydet ve aç</button></div></div></div>}
+    {noteDialog && <div className="modal-backdrop"><div className="modal note-modal" role="dialog" aria-modal="true" aria-labelledby="note-title"><div className="note-heading"><h2 id="note-title">PDF’ye not ekle</h2>{iconButton(<X size={18}/>, { 'aria-label': 'Not penceresini kapat', onClick: () => setNoteDialog(false) })}</div><p>Notlar PDF’nin sonuna eklenir; özgün sayfalar korunur.</p><label>İlgili sayfa<select value={notePage} onChange={event => setNotePage(Number(event.target.value))}>{Array.from({ length: doc.pdf.numPages }, (_, i) => <option key={i} value={i + 1}>Sayfa {i + 1}</option>)}</select></label><textarea autoFocus aria-label="Not metni" placeholder="Aklında kalan bir düşünce…" value={noteText} onChange={event => setNoteText(event.target.value)}/>{doc.notes.length > 0 && <div className="existing-notes">{doc.notes.map((note, i) => <div key={i}><span><strong>Sayfa {note.page}</strong> {note.text}</span><button className="icon-button" aria-label={`${i + 1}. notu sil`} onClick={() => { setDoc(value => ({ ...value, notes: value.notes.filter((_, j) => j !== i) })); setDirty(true); }}><X size={14}/></button></div>)}</div>}<button className="button primary full-width" disabled={!noteText.trim()} onClick={addNote}>Notu ekle</button></div></div>}
+    <input hidden ref={input} type="file" accept=".pdf,.txt,.md,.text" onChange={event => { if (event.target.files[0]) requestFile(event.target.files[0]); event.target.value = ''; }}/>
+  </div>;
+}
+
+createRoot(document.getElementById('root')).render(<App/>);
