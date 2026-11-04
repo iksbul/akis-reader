@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('desktop', {
   flushDocumentPosition: (token, position) => ipcRenderer.sendSync('document:flush-position', token, position),
   saveDocument: (data) => ipcRenderer.invoke('document:save', data),
   setDirty: (dirty) => ipcRenderer.send('document:dirty', Boolean(dirty)),
+  setFullScreen: (value) => ipcRenderer.send('window:set-fullscreen', Boolean(value)),
   onAction: (callback) => {
     const listener = (_event, action) => callback(action);
     ipcRenderer.on('menu:action', listener);

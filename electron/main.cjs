@@ -230,6 +230,7 @@ ipcMain.on('document:flush-position', (event, token, value) => {
   }
 });
 ipcMain.on('document:dirty', (event, value) => { if (validSender(event)) { dirty = Boolean(value); window.setDocumentEdited(dirty); } });
+ipcMain.on('window:set-fullscreen', (event, value) => { if (validSender(event)) window.setFullScreen(Boolean(value)); });;
 app.whenReady().then(async () => {
   resumeStore = new ResumeStateStore(path.join(app.getPath('userData'), 'akis', 'resume-state.json'));
   try { await resumeStore.load(); } catch (error) {

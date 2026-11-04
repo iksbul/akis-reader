@@ -1,8 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BookOpen, FolderOpen, Download, SlidersHorizontal, ChevronDown, ChevronLeft, ChevronRight, Play, Pause, Minus, Plus, Check, X, Pencil, FileText, ArrowUp, ArrowDown, Sparkles, StickyNote, Focus, Sun, Moon, Monitor, RotateCcw } from 'lucide-react';
+import { BookOpen, FolderOpen, Download, SlidersHorizontal, ChevronDown, Play, Pause, Minus, Plus, Check, X, Pencil, FileText, ArrowUp, ArrowDown, Sparkles, StickyNote, Focus, Sun, Moon, Monitor } from 'lucide-react';
 import { openPdf, exportTextPdf, exportPdfWithNotes } from './lib/pdf';
-import { clampSpeed, getPixelSpeed, adaptSpeed, shouldAdapt } from './lib/adaptive.mjs';
+import { clampSpeed, adaptSpeed, shouldAdapt } from './lib/adaptive.mjs';
 import { clampZoom, zoomFromWheel, recognizeZoomKey } from './lib/zoom.mjs';
 import { anchoredScrollTop, itemOffsetRatio, normalizeReadingPosition, scrollProgress, scrollTopFromProgress } from './lib/reading-position.mjs';
 import { sample } from './sample';
@@ -68,28 +68,101 @@ function App() {
   const [toast, setToast] = useState(''), [busy, setBusy] = useState(false), [saveMenu, setSaveMenu] = useState(false);
   const [pendingFile, setPendingFile] = useState(null), [showUnsaved, setShowUnsaved] = useState(false);
   const [noteDialog, setNoteDialog] = useState(false), [noteText, setNoteText] = useState(''), [notePage, setNotePage] = useState(1);
-  const viewport = useRef(null), article = useRef(null), input = useRef(null), lastAdapt = useRef(null), toastTimer = useRef(null), controlsTimer = useRef(null), positionTimer = useRef(null);
+  const [debugOverlay, setDebugOverlay] = useState(false), [debugStats, setDebugStats] = useState(null);
+  const viewport = useRef(null), article = useRef(null), input = useRef(null), lastAdapt = useRef(null), toastTimer = useRef(null), controlsTimer = useRef(null), positionTimer = useRef(null), zoomProgressRef = useRef(null), preZoomWordsRef = useRef(null), preFontWordsRef = useRef(null);
   const actions = useRef({});
   const savedText = useRef(sample), savedNotes = useRef('[]');
   const operation = useRef(false), documentToken = useRef(null), pendingRestore = useRef(null), restoringPosition = useRef(false);
   const modeRef = useRef(mode), capturePositionRef = useRef(null), restoreSequence = useRef(0);
   modeRef.current = mode;
   const count = words(doc.text), minutes = Math.max(1, Math.ceil(count / speed));
-  const notify = (message) => { setToast(message); clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToast(''), 4500); };
-  const wakeControls = () => {
+  const notify = useCallback((message) => { setToast(message); clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToast(''), 4500); }, []);
+  const runningRef = useRef(running);
+  runningRef.current = running;
+  const wakeControls = useCallback(() => {
     setPlayerIdle(false);
     clearTimeout(controlsTimer.current);
-    if (running) controlsTimer.current = setTimeout(() => setPlayerIdle(true), 3000);
-  };
+    if (runningRef.current) controlsTimer.current = setTimeout(() => setPlayerIdle(true), 3000);
+  }, []);
   useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem('akis.settings', JSON.stringify({ theme, fontSize, font, speed, adaptive })); }, [theme, fontSize, font, speed, adaptive]);
-  useEffect(() => { window.desktop?.setDirty(dirty); }, [dirty]);
+  const docTypeRef = useRef(doc.type);
+  docTypeRef.current = doc.type;
+  const countVisibleWords = useCallback(() => {
+    const el = viewport.current;
+    if (!el) return 0;
+    const selector = docTypeRef.current === 'pdf' ? '[data-page]' : '[data-reading-block]';
+    const viewportTop = el.getBoundingClientRect().top;
+    const viewportBottom = viewportTop + el.clientHeight;
+    let visible = 0;
+    for (const item of el.querySelectorAll(selector)) {
+      const rect = item.getBoundingClientRect();
+      if (rect.bottom < viewportTop || rect.top > viewportBottom) continue;
+      const fraction = (Math.min(rect.bottom, viewportBottom) - Math.max(rect.top, viewportTop)) / rect.height;
+      visible += (item.textContent || '').trim().split(/\s+/u).filter(Boolean).length * fraction;
+    }
+    return visible;
+  }, []);
+  useEffect(() => {
+    const el = viewport.current;
+    if (!el || zoomProgressRef.current === null) return;
+    const p = zoomProgressRef.current;
+    zoomProgressRef.current = null;
+    const before = preZoomWordsRef.current;
+    preZoomWordsRef.current = null;
+    el.scrollTop = p * (el.scrollHeight - el.clientHeight);
+    if (before !== null) {
+      const after = countVisibleWords();
+      if (before > 0 && after > 0) {
+        setSpeed(s => clampSpeed(Math.round(s * (after / before))));
+        lastAdapt.current = null;
+      }
+    }
+  }, [zoom, countVisibleWords]);
+  const changeZoom = useCallback((updater) => {
+    setZoom(prev => {
+      const next = updater(prev);
+      if (next === prev) { zoomProgressRef.current = null; preZoomWordsRef.current = null; }
+      return next;
+    });
+  }, []);
+  useEffect(() => {
+    if (preFontWordsRef.current === null) return;
+    const before = preFontWordsRef.current;
+    preFontWordsRef.current = null;
+    let raf1, raf2;
+    raf1 = requestAnimationFrame(() => { raf2 = requestAnimationFrame(() => {
+      const after = countVisibleWords();
+      if (before > 0 && after > 0) {
+        setSpeed(s => clampSpeed(Math.round(s * (after / before))));
+        lastAdapt.current = null;
+      }
+    }); });
+    return () => { cancelAnimationFrame(raf1); cancelAnimationFrame(raf2); };
+  }, [fontSize, countVisibleWords]);
+  useEffect(() => {
+    if (!debugOverlay) { setDebugStats(null); return; }
+    const update = () => {
+      const el = viewport.current;
+      if (!el) return;
+      const contentHeight = el.scrollHeight;
+      const viewportHeight = el.clientHeight;
+      const visibleWords = countVisibleWords();
+      const wordsInViewport = visibleWords > 0 ? Math.round(visibleWords) : Math.round(count * (viewportHeight / contentHeight));
+      const pixelsPerSec = (speed / 60) * (viewportHeight / Math.max(1, wordsInViewport));
+      setDebugStats({ contentHeight, viewportHeight, wordCount: count, wordsInViewport, pixelsPerSec: pixelsPerSec.toFixed(2), zoom, fontSize });
+    };
+    update();
+    const id = setInterval(update, 200);
+    return () => clearInterval(id);
+  }, [debugOverlay, speed, count, zoom, fontSize, countVisibleWords]);
+  useEffect(() => { window.desktop?.setFullScreen(focus); }, [focus]);
   useEffect(() => { document.title = `${baseName(doc.name)} · Akış`; }, [doc.name]);
   useEffect(() => () => { clearTimeout(toastTimer.current); clearTimeout(positionTimer.current); }, []);
   useEffect(() => { if (mode === 'edit') setRunning(false); }, [mode]);
   useEffect(() => {
     wakeControls();
     return () => clearTimeout(controlsTimer.current);
-  }, [running, focus, doc.name, mode]);
+  }, [running, focus, doc.name, mode, wakeControls]);
   const captureReadingPosition = () => {
     const el = viewport.current;
     if (!el || mode !== 'read') return null;
@@ -204,26 +277,36 @@ function App() {
   useEffect(() => {
     window.addEventListener('beforeunload', flushReadingPosition);
     return () => window.removeEventListener('beforeunload', flushReadingPosition);
-  }, [doc, mode, zoom]);
+  }, []);
   useEffect(() => {
     if (!running || mode !== 'read') return;
-    let frame, previous = null, position = viewport.current.scrollTop;
+    let frame, previous = null;
+    const targetPosition = { current: viewport.current.scrollTop };
+    const displayPosition = { current: viewport.current.scrollTop };
     const tick = (now) => {
       const el = viewport.current;
       if (document.hidden) { previous = null; frame = requestAnimationFrame(tick); return; }
       if (previous !== null) {
         const delta = Math.min((now - previous) / 1000, .05);
-        if (Math.abs(el.scrollTop - position) > 1) position = el.scrollTop;
-        const px = getPixelSpeed(speed, { wordCount: count, contentHeight: el.scrollHeight, viewportHeight: el.clientHeight });
-        position = Math.min(el.scrollHeight - el.clientHeight, position + px * delta);
-        el.scrollTop = position;
-        if (el.scrollHeight <= el.clientHeight || position >= el.scrollHeight - el.clientHeight - 1) { setRunning(false); notify('Belgenin sonuna geldin.'); return; }
+        if (Math.abs(el.scrollTop - displayPosition.current) > 1) {
+          targetPosition.current = el.scrollTop;
+          displayPosition.current = el.scrollTop;
+        }
+        const viewportHeight = el.clientHeight;
+        const contentHeight = el.scrollHeight;
+        const visibleWords = countVisibleWords();
+        const wordsInViewport = visibleWords > 0 ? visibleWords : count * (viewportHeight / contentHeight);
+        const pixelsPerSec = (speed / 60) * (viewportHeight / Math.max(1, wordsInViewport));
+        targetPosition.current = Math.min(contentHeight - viewportHeight, targetPosition.current + pixelsPerSec * delta);
+        displayPosition.current = displayPosition.current + (targetPosition.current - displayPosition.current) * 0.06;
+        el.scrollTop = displayPosition.current;
+        if (contentHeight <= viewportHeight || targetPosition.current >= contentHeight - viewportHeight - 1) { setRunning(false); notify('Belgenin sonuna geldin.'); return; }
       }
       previous = now; frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [running, speed, count, mode]);
+  }, [running, speed, count, mode, doc.type, notify, countVisibleWords]);
   const adapt = (direction) => {
     if (!running || !adaptive || !shouldAdapt(performance.now(), lastAdapt.current)) return;
     lastAdapt.current = performance.now();
@@ -239,7 +322,9 @@ function App() {
     const onZoomWheel = (event) => {
       if (mode !== 'read' || showUnsaved || noteDialog || !(event.ctrlKey || event.metaKey)) return;
       event.preventDefault();
-      setZoom(value => zoomFromWheel(value, event.deltaY, event.deltaMode));
+      zoomProgressRef.current = el.scrollTop / (el.scrollHeight - el.clientHeight) || 0;
+      preZoomWordsRef.current = countVisibleWords();
+      changeZoom(value => zoomFromWheel(value, event.deltaY, event.deltaMode));
     };
     el.addEventListener('wheel', onZoomWheel, { passive: false });
     return () => el.removeEventListener('wheel', onZoomWheel);
@@ -248,13 +333,14 @@ function App() {
     const onKey = (event) => {
       wakeControls();
       if ((event.ctrlKey || event.metaKey) && ['o', 's'].includes(event.key.toLowerCase())) { if (!window.desktop || window.desktop.platform !== 'darwin') { event.preventDefault(); actions.current[event.key.toLowerCase() === 'o' ? 'open' : 'save'](); } return; }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd') { event.preventDefault(); setDebugOverlay(v => !v); return; }
       if (isTextEntry(event.target) || showUnsaved || noteDialog) return;
-      if (event.key.toLowerCase() === 'f' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat) { event.preventDefault(); setFocus(value => !value); setSaveMenu(false); }
+      if ((event.key.toLowerCase() === 'f' || event.key === 'F11') && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat) { event.preventDefault(); setFocus(value => !value); setSaveMenu(false); }
       if (event.key === 'Escape') { setFocus(false); setSaveMenu(false); setRunning(false); }
       if (event.code === 'Space' && !event.repeat && !event.target.closest('button')) { event.preventDefault(); togglePlay(); }
       if (isEditable(event.target)) return;
       const zoomDirection = recognizeZoomKey(event);
-      if (mode === 'read' && zoomDirection) { event.preventDefault(); setZoom(value => clampZoom(value + zoomDirection * 10)); }
+      if (mode === 'read' && zoomDirection) { event.preventDefault(); zoomProgressRef.current = viewport.current.scrollTop / (viewport.current.scrollHeight - viewport.current.clientHeight) || 0; preZoomWordsRef.current = countVisibleWords(); changeZoom(value => clampZoom(value + zoomDirection * 10)); }
       if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
         event.preventDefault(); const direction = event.key === 'ArrowUp' ? -1 : 1;
         const el = viewport.current, before = el.scrollTop;
@@ -383,10 +469,12 @@ function App() {
       catch (err) { notify(err.message); }
     } else if (next) loadFile(next);
   };
-  const paragraphs = doc.text.split(/\n\s*\n/u);
-  const first = paragraphs[0] || '';
-  const hasTitle = first.length < 120 && !first.includes('\n');
-  const readingBlocks = paragraphs.slice(hasTitle ? 1 : 0);
+  const { paragraphs, first, hasTitle, readingBlocks } = useMemo(() => {
+    const paragraphs = doc.text.split(/\n\s*\n/u);
+    const first = paragraphs[0] || '';
+    const hasTitle = first.length < 120 && !first.includes('\n');
+    return { paragraphs, first, hasTitle, readingBlocks: paragraphs.slice(hasTitle ? 1 : 0) };
+  }, [doc.text]);
   const focusControlsIdle = focus && mode === 'read' && running && playerIdle;
   const addNote = () => { if (!noteText.trim()) return; setDoc(value => ({ ...value, notes: [...value.notes, { page: notePage, text: noteText.trim() }] })); setDirty(true); setNoteDialog(false); setNoteText(''); notify('Not eklendi. Kaydedilen PDF’nin sonundaki Notlar bölümünde yer alacak.'); };
   return <div className={`app ${focus ? 'focused' : ''} ${focusControlsIdle ? 'focus-controls-idle' : ''} ${settings ? 'has-settings' : ''} ${window.desktop?.platform === 'darwin' ? 'mac' : ''}`} onPointerMoveCapture={wakeControls} onPointerDownCapture={wakeControls} onWheelCapture={wakeControls}>
@@ -402,7 +490,7 @@ function App() {
       </div>
       {mode === 'read' && <aside className={`speed-rail ${running && playerIdle ? 'is-idle' : ''}`} aria-label="Hız kontrolü" onPointerEnter={wakeControls} onPointerMove={wakeControls} onPointerLeave={wakeControls} onPointerDown={wakeControls} onFocus={wakeControls}><div className="speed-rail-value"><strong>{speed}</strong><span>kelime/dk</span></div><input className="speed-rail-slider" aria-label="Hız sürgüsü" aria-valuetext={`${speed} kelime/dakika`} type="range" min="60" max="450" step="5" value={speed} disabled={busy} onChange={event => { setSpeed(clampSpeed(event.target.value)); lastAdapt.current = null; wakeControls(); }} style={{ '--range-progress': `${(speed - 60) / 390 * 100}%` }}/><span className="speed-rail-hint">Hız</span></aside>}
       <div className="reader-footer"><span>{doc.type === 'pdf' && mode === 'read' ? `Sayfa ${currentPage} / ${doc.pdf.numPages}` : 'Kendi ritminde oku.'}{mode === 'read' && ` · %${Math.round(zoom)}`}</span><div className="reading-progress"><div className="progress-track"><span style={{ width: `${progress}%` }}/></div><span>%{progress}</span></div></div></section>
-      {settings && <aside className="settings-panel"><div className="panel-header"><div><span className="overline">SANA GÖRE</span><h2>Okuma ayarları</h2></div>{iconButton(<X size={17}/>, { 'aria-label': 'Ayarları kapat', onClick: () => setSettings(false) })}</div><section className="setting-group"><label>Tema</label><div className="theme-options">{themes.map(({ id, name, icon: Icon }) => <button key={id} className={`theme-option ${theme === id ? 'active' : ''}`} onClick={() => setTheme(id)} aria-pressed={theme === id}><span className={`theme-preview ${id}`}><span>Aa</span>{theme === id && <i><Check size={11}/></i>}</span><span>{name}</span></button>)}</div></section><section className="setting-group"><label>{doc.type === 'pdf' && mode === 'read' ? 'Sayfa yakınlaştırma' : 'Yazı boyutu'}<span>{doc.type === 'pdf' && mode === 'read' ? `%${Math.round(zoom)}` : `${fontSize} px`}</span></label><div className="size-control"><button aria-label="Küçült" onClick={() => doc.type === 'pdf' && mode === 'read' ? setZoom(value => clampZoom(value - 10)) : setFontSize(Math.max(16, fontSize - 1))}><Minus size={17}/></button><span>{doc.type === 'pdf' && mode === 'read' ? `${Math.round(zoom)}%` : <><span className="small-a">A</span><span className="big-a">A</span></>}</span><button aria-label="Büyüt" onClick={() => doc.type === 'pdf' && mode === 'read' ? setZoom(value => clampZoom(value + 10)) : setFontSize(Math.min(32, fontSize + 1))}><Plus size={17}/></button></div>{(doc.type !== 'pdf' || mode === 'edit') && <><label className="font-label">Yazı tipi</label><div className="font-options"><button className={font === 'serif' ? 'active serif-font' : 'serif-font'} onClick={() => setFont('serif')}>Kitap <span>Lora</span></button><button className={font === 'sans' ? 'active' : ''} onClick={() => setFont('sans')}>Sade <span>Inter</span></button></div></>}</section><section className="setting-group scroll-settings"><label>Otomatik kaydırma<span className="tiny-icon"><Sparkles size={15}/></span></label><div className="speed-value"><strong>{speed}</strong><span>kelime / dakika</span></div><input aria-label="Okuma hızı" type="range" min="60" max="450" step="5" value={speed} onChange={event => { setSpeed(clampSpeed(event.target.value)); lastAdapt.current = null; wakeControls(); }} style={{ '--range-progress': `${(speed - 60) / 390 * 100}%` }}/><div className="range-labels"><span>Yavaş</span><span>Hızlı</span></div><div className="adaptive-toggle"><div><span>Hızıma uyum sağla</span><small>Yalnızca yön tuşlarıyla değişir.</small></div><button role="switch" aria-checked={adaptive} aria-label="Hızıma uyum sağla" className={`switch ${adaptive ? 'on' : ''}`} onClick={() => setAdaptive(!adaptive)}><span/></button></div><div className="adaptive-tip"><ArrowUp size={16}/><p>↑ yavaşlatır, ↓ hızlandırır. <strong>Fare ve trackpad kaydırması hızı değiştirmez.</strong></p></div></section><div className="keyboard-guide"><span>KÜÇÜK KISAYOLLAR</span><div><span>Başlat / duraklat</span><kbd>Boşluk</kbd></div><div><span>Geri / ileri</span><span className="key-pair"><kbd>↑</kbd><kbd>↓</kbd></span></div><div><span>Odak modu</span><kbd>F</kbd></div><div><span>Yakınlaştır / uzaklaştır</span><span className="key-pair"><kbd>+</kbd><kbd>−</kbd></span></div></div><div className="local-note"><Monitor size={15}/><span>Dosyaların bu cihazda kalır.</span></div></aside>}
+      {settings && <aside className="settings-panel"><div className="panel-header"><div><span className="overline">SANA GÖRE</span><h2>Okuma ayarları</h2></div>{iconButton(<X size={17}/>, { 'aria-label': 'Ayarları kapat', onClick: () => setSettings(false) })}</div><section className="setting-group"><label>Tema</label><div className="theme-options">{themes.map(({ id, name, icon: Icon }) => <button key={id} className={`theme-option ${theme === id ? 'active' : ''}`} onClick={() => setTheme(id)} aria-pressed={theme === id}><span className={`theme-preview ${id}`}><span>Aa</span>{theme === id && <i><Check size={11}/></i>}</span><span>{name}</span></button>)}</div></section><section className="setting-group"><label>{doc.type === 'pdf' && mode === 'read' ? 'Sayfa yakınlaştırma' : 'Yazı boyutu'}<span>{doc.type === 'pdf' && mode === 'read' ? `%${Math.round(zoom)}` : `${fontSize} px`}</span></label><div className="size-control"><button aria-label="Küçült" onClick={() => doc.type === 'pdf' && mode === 'read' ? (zoomProgressRef.current = viewport.current.scrollTop / (viewport.current.scrollHeight - viewport.current.clientHeight) || 0, preZoomWordsRef.current = countVisibleWords(), changeZoom(value => clampZoom(value - 10))) : (preFontWordsRef.current = countVisibleWords(), setFontSize(Math.max(16, fontSize - 1)))}><Minus size={17}/></button><span>{doc.type === 'pdf' && mode === 'read' ? `${Math.round(zoom)}%` : <><span className="small-a">A</span><span className="big-a">A</span></>}</span><button aria-label="Büyüt" onClick={() => doc.type === 'pdf' && mode === 'read' ? (zoomProgressRef.current = viewport.current.scrollTop / (viewport.current.scrollHeight - viewport.current.clientHeight) || 0, preZoomWordsRef.current = countVisibleWords(), changeZoom(value => clampZoom(value + 10))) : (preFontWordsRef.current = countVisibleWords(), setFontSize(Math.min(32, fontSize + 1)))}><Plus size={17}/></button></div>{(doc.type !== 'pdf' || mode === 'edit') && <><label className="font-label">Yazı tipi</label><div className="font-options"><button className={font === 'serif' ? 'active serif-font' : 'serif-font'} onClick={() => setFont('serif')}>Kitap <span>Lora</span></button><button className={font === 'sans' ? 'active' : ''} onClick={() => setFont('sans')}>Sade <span>Inter</span></button></div></>}</section><section className="setting-group scroll-settings"><label>Otomatik kaydırma<span className="tiny-icon"><Sparkles size={15}/></span></label><div className="speed-value"><strong>{speed}</strong><span>kelime / dakika</span></div><input aria-label="Okuma hızı" type="range" min="60" max="450" step="5" value={speed} onChange={event => { setSpeed(clampSpeed(event.target.value)); lastAdapt.current = null; wakeControls(); }} style={{ '--range-progress': `${(speed - 60) / 390 * 100}%` }}/><div className="range-labels"><span>Yavaş</span><span>Hızlı</span></div><div className="adaptive-toggle"><div><span>Hızıma uyum sağla</span><small>Yalnızca yön tuşlarıyla değişir.</small></div><button role="switch" aria-checked={adaptive} aria-label="Hızıma uyum sağla" className={`switch ${adaptive ? 'on' : ''}`} onClick={() => setAdaptive(!adaptive)}><span/></button></div><div className="adaptive-tip"><ArrowUp size={16}/><p>↑ yavaşlatır, ↓ hızlandırır. <strong>Fare ve trackpad kaydırması hızı değiştirmez.</strong></p></div></section><div className="keyboard-guide"><span>KÜÇÜK KISAYOLLAR</span><div><span>Başlat / duraklat</span><kbd>Boşluk</kbd></div><div><span>Geri / ileri</span><span className="key-pair"><kbd>↑</kbd><kbd>↓</kbd></span></div><div><span>Odak modu</span><kbd>F</kbd></div><div><span>Yakınlaştır / uzaklaştır</span><span className="key-pair"><kbd>+</kbd><kbd>−</kbd></span></div></div><div className="local-note"><Monitor size={15}/><span>Dosyaların bu cihazda kalır.</span></div></aside>}
     </main>
     <div className={`player ${running && playerIdle ? 'is-idle' : ''}`} onPointerEnter={wakeControls} onPointerMove={wakeControls} onPointerLeave={wakeControls} onPointerDown={wakeControls} onFocus={wakeControls}><button className={`play-button ${running ? 'playing' : ''}`} aria-label={running ? 'Duraklat' : 'Otomatik kaydırmayı başlat'} onClick={togglePlay} disabled={busy || mode === 'edit'}>{running ? <Pause size={18} fill="currentColor"/> : <Play size={18} fill="currentColor"/>}</button><div className="player-title"><strong>{running ? 'Akış devam ediyor' : 'Otomatik kaydırma'}</strong><span>{running ? 'Ritmine ayak uyduruyor.' : 'Arkana yaslan, okumaya devam et.'}</span></div><span className="player-divider"/><span className="player-speed">{speed}<small>kelime/dk</small></span>{adaptive && <span className="adaptive-badge"><Sparkles size={13}/>Uyarlanabilir</span>}</div>
     {focus && <button className="exit-focus button" onClick={() => setFocus(false)}><Focus size={17}/>Odak modundan çık</button>}
@@ -411,6 +499,16 @@ function App() {
     {showUnsaved && <div className="modal-backdrop"><div className="modal" role="dialog" aria-modal="true" aria-labelledby="unsaved-title"><span className="modal-icon"><FileText size={24}/></span><h2 id="unsaved-title">Değişikliklerin kaydedilmedi</h2><p>Başka bir belge açmadan önce metnini veya notlarını kaydedebilirsin.</p><div className="modal-actions"><button className="button" onClick={() => { setShowUnsaved(false); setPendingFile(null); }}>Vazgeç</button><button className="button" onClick={() => resolveUnsaved(false)}>Kaydetmeden aç</button><button className="button primary" onClick={() => resolveUnsaved(true)} disabled={busy}>Kaydet ve aç</button></div></div></div>}
     {noteDialog && <div className="modal-backdrop"><div className="modal note-modal" role="dialog" aria-modal="true" aria-labelledby="note-title"><div className="note-heading"><h2 id="note-title">PDF’ye not ekle</h2>{iconButton(<X size={18}/>, { 'aria-label': 'Not penceresini kapat', onClick: () => setNoteDialog(false) })}</div><p>Notlar PDF’nin sonuna eklenir; özgün sayfalar korunur.</p><label>İlgili sayfa<select value={notePage} onChange={event => setNotePage(Number(event.target.value))}>{Array.from({ length: doc.pdf.numPages }, (_, i) => <option key={i} value={i + 1}>Sayfa {i + 1}</option>)}</select></label><textarea autoFocus aria-label="Not metni" placeholder="Aklında kalan bir düşünce…" value={noteText} onChange={event => setNoteText(event.target.value)}/>{doc.notes.length > 0 && <div className="existing-notes">{doc.notes.map((note, i) => <div key={i}><span><strong>Sayfa {note.page}</strong> {note.text}</span><button className="icon-button" aria-label={`${i + 1}. notu sil`} onClick={() => { setDoc(value => ({ ...value, notes: value.notes.filter((_, j) => j !== i) })); setDirty(true); }}><X size={14}/></button></div>)}</div>}<button className="button primary full-width" disabled={!noteText.trim()} onClick={addNote}>Notu ekle</button></div></div>}
     <input hidden ref={input} type="file" accept=".pdf,.txt,.md,.text" onChange={event => { if (event.target.files[0]) requestFile(event.target.files[0]); event.target.value = ''; }}/>
+    {debugOverlay && debugStats && <div style={{ position: 'fixed', bottom: 60, left: 16, background: 'rgba(0,0,0,0.82)', color: '#e0e0e0', fontFamily: 'monospace', fontSize: 12, padding: '10px 14px', borderRadius: 8, zIndex: 9999, lineHeight: 1.8, pointerEvents: 'none' }}>
+      <div style={{ color: '#7dd3fc', fontWeight: 'bold', marginBottom: 4 }}>WPM DEBUG — Ctrl+D to close</div>
+      <div>speed setting: <b style={{color:'#fde68a'}}>{speed} wpm</b></div>
+      <div>px/sec: <b style={{color:'#fde68a'}}>{debugStats.pixelsPerSec}</b></div>
+      <div>words in viewport: <b style={{color:'#fde68a'}}>{debugStats.wordsInViewport}</b></div>
+      <div>word count: <b>{debugStats.wordCount}</b></div>
+      <div>content height: <b>{debugStats.contentHeight}px</b></div>
+      <div>viewport height: <b>{debugStats.viewportHeight}px</b></div>
+      <div>zoom: <b>{debugStats.zoom}%</b>  font: <b>{debugStats.fontSize}px</b></div>
+    </div>}
   </div>;
 }
 
