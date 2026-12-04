@@ -156,3 +156,9 @@ input.speed-rail-slider::-webkit-slider-thumb {
     transition: none;
   }
 }
+
+/* In focus mode the footer should float over the page like the player. */
+.focused .reader-footer {
+  background: transparent;
+  border-top-color: transparent;
+}

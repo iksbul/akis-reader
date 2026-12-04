@@ -88,6 +88,46 @@ function textFromItems(items) {
   return lines.join('\n');
 }
 
+function cleanChapterTitle(title) {
+  return String(title || '').replace(/[\u200B-\u200D\uFEFF]/gu, '').replace(/\s+/gu, ' ').trim();
+}
+
+// PDF outline entries are the only reliable chapter source in a PDF. Only
+// destinations that resolve to a real page are kept so the picker never jumps
+// to a missing target.
+async function pdfChapters(pdf) {
+  const chapters = [];
+  let outline;
+  try {
+    outline = await pdf.getOutline();
+  } catch {
+    return chapters;
+  }
+  if (!Array.isArray(outline)) return chapters;
+  const walk = async (items, depth) => {
+    for (const item of items || []) {
+      if (!item) continue;
+      let destination = item.dest;
+      try {
+        if (typeof destination === 'string') destination = await pdf.getDestination(destination);
+        if (Array.isArray(destination) && destination.length) {
+          const reference = destination[0];
+          let page = null;
+          if (typeof reference === 'number' && Number.isFinite(reference)) page = reference + 1;
+          else if (reference && typeof reference === 'object') page = (await pdf.getPageIndex(reference)) + 1;
+          if (Number.isFinite(page) && page > 0) {
+            const title = cleanChapterTitle(item.title);
+            if (title) chapters.push({ title, page, depth });
+          }
+        }
+      } catch { /* Skip entries whose destination cannot be resolved. */ }
+      if (item.items?.length) await walk(item.items, depth + 1);
+    }
+  };
+  await walk(outline, 0);
+  return chapters;
+}
+
 export async function openPdf(bytes) {
   const originalBytes = copyBytes(bytes);
   if (!originalBytes.length) throw new Error('PDF dosyası boş.');
@@ -109,12 +149,17 @@ export async function openPdf(bytes) {
       pageTexts.push(textFromItems(content.items));
     }
     const permissions = await pdf.getPermissions();
+    let chapters = [];
+    try {
+      chapters = await pdfChapters(pdf);
+    } catch { /* PDF outline is optional. */ }
     return {
       pdf,
       text: pageTexts.join('\n\n'),
       pageTexts,
       pageRatios,
       isEncrypted: permissions !== null,
+      chapters,
     };
   } catch (error) {
     try { await loadingTask.destroy(); } catch { /* Keep the original error. */ }
