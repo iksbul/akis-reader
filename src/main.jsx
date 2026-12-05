@@ -5,6 +5,7 @@ import { openPdf, exportTextPdf, exportPdfWithNotes } from './lib/pdf';
 import { clampSpeed, adaptSpeed, shouldAdapt } from './lib/adaptive.mjs';
 import { clampZoom, zoomFromWheel, recognizeZoomKey } from './lib/zoom.mjs';
 import { anchoredScrollTop, itemOffsetRatio, normalizeReadingPosition, scrollProgress, scrollTopFromProgress } from './lib/reading-position.mjs';
+import { visiblePdfWords } from './lib/visible-words.mjs';
 import '@fontsource/inter/400.css';
 import '@fontsource/inter/500.css';
 import '@fontsource/inter/600.css';
@@ -107,6 +108,24 @@ function PdfPage({ pdf, number, initialRatio = 1.414 }) {
   return <div ref={holder} className="pdf-page" data-page={number} style={{ aspectRatio: `1 / ${ratio}` }}><canvas ref={canvas}/>{error && <p>{error}</p>}<span className="page-label">{number}</span></div>;
 }
 
+// PDF pages are uniform-width boxes stacked with a fixed gap, so their vertical
+// offsets can be derived from the stored aspect ratios without reading a layout
+// rectangle for every page on each animation frame while auto-scrolling.
+function countVisiblePdfWords(stack, current, viewportTop, viewportBottom) {
+  if (!stack) return 0;
+  if (!current.__akisPageWords) {
+    current.__akisPageWords = (current.pageTexts || []).map((text) => words(text || ''));
+  }
+  return visiblePdfWords({
+    pageRatios: current.pageRatios,
+    pageWords: current.__akisPageWords,
+    pageWidth: stack.clientWidth,
+    stackTop: stack.getBoundingClientRect().top,
+    viewportTop,
+    viewportBottom,
+  });
+}
+
 function App() {
   const [doc, setDoc] = useState(EMPTY_DOC);
   const [mode, setMode] = useState('read'), [dirty, setDirty] = useState(false);
@@ -143,23 +162,17 @@ function App() {
     const el = viewport.current;
     if (!el) return 0;
     const current = docRef.current;
-    const selector = current?.type === 'pdf' ? '[data-page]' : '[data-reading-block]';
     const viewportTop = el.getBoundingClientRect().top;
     const viewportBottom = viewportTop + el.clientHeight;
+    if (current?.type === 'pdf') return countVisiblePdfWords(article.current, current, viewportTop, viewportBottom);
     let visible = 0;
-    for (const item of el.querySelectorAll(selector)) {
+    for (const item of el.querySelectorAll('[data-reading-block]')) {
       const rect = item.getBoundingClientRect();
-      if (rect.bottom < viewportTop || rect.top > viewportBottom) continue;
+      if (rect.top > viewportBottom) break;
+      if (rect.bottom < viewportTop) continue;
       const visibleHeight = Math.min(rect.bottom, viewportBottom) - Math.max(rect.top, viewportTop);
       if (visibleHeight <= 0) continue;
-      const fraction = visibleHeight / rect.height;
-      if (current?.type === 'pdf') {
-        const page = Number(item.dataset.page);
-        if (!current.__akisPageWords) current.__akisPageWords = (current.pageTexts || []).map(text => words(text || ''));
-        visible += (current.__akisPageWords[page - 1] || 0) * fraction;
-      } else {
-        visible += (item.textContent || '').trim().split(/\s+/u).filter(Boolean).length * fraction;
-      }
+      visible += (item.textContent || '').trim().split(/\s+/u).filter(Boolean).length * (visibleHeight / rect.height);
     }
     return visible;
   }, []);
@@ -460,7 +473,9 @@ function App() {
       return true;
     } catch (error) {
       try { await parsedPdf?.destroy(); } catch { /* Keep the opening error. */ }
-      if (file.token) await window.desktop?.discardDocument(file.token);
+      // Keep the saved pointer on a failed restore so a temporary or corrupt
+      // file can be retried later; the main process clears genuinely stale paths.
+      if (file.token) await window.desktop?.discardDocument(file.token, { forget: false });
       notify(error.message || 'Dosya açılamadı.');
       return false;
     }
@@ -537,12 +552,12 @@ function App() {
       catch (err) { notify(err.message); }
     } else if (next) loadFile(next);
   };
-  const { paragraphs, first, hasTitle, readingBlocks } = useMemo(() => {
-    if (doc.type === 'empty') return { paragraphs: [], first: '', hasTitle: false, readingBlocks: [] };
+  const { first, hasTitle, readingBlocks } = useMemo(() => {
+    if (doc.type === 'empty') return { first: '', hasTitle: false, readingBlocks: [] };
     const paragraphs = doc.text.split(/\n\s*\n/u);
     const first = paragraphs[0] || '';
     const hasTitle = first.length < 120 && !first.includes('\n');
-    return { paragraphs, first, hasTitle, readingBlocks: paragraphs.slice(hasTitle ? 1 : 0) };
+    return { first, hasTitle, readingBlocks: paragraphs.slice(hasTitle ? 1 : 0) };
   }, [doc.text, doc.type]);
   const chapters = useMemo(() => {
     if (doc.type === 'empty') return [];
@@ -594,13 +609,13 @@ function App() {
   return <div className={`app ${focus ? 'focused' : ''} ${focusControlsIdle ? 'focus-controls-idle' : ''} ${settings && doc.type !== 'empty' ? 'has-settings' : ''} ${window.desktop?.platform === 'darwin' ? 'mac' : ''}`} onPointerMoveCapture={wakeControls} onPointerDownCapture={wakeControls} onWheelCapture={wakeControls}>
     <header className="app-header">
       <div className="brand"><span className="brand-icon"><BookOpen size={23} strokeWidth={1.7}/></span><span>akış<span className="brand-dot">.</span></span></div>
-      <div className="current-document"><FileText size={16}/><span>{doc.type === 'empty' ? 'Belge açılmadı' : doc.name}</span>{doc.type !== 'empty' && dirty && <span className="dirty-dot" title="Kaydedilmemiş değişiklikler"/>}{doc.type !== 'empty' && doc.example && <span className="example-badge">Örnek belge</span>}</div>
+      <div className="current-document"><FileText size={16}/><span>{doc.type === 'empty' ? 'Belge açılmadı' : doc.name}</span>{doc.type !== 'empty' && dirty && <span className="dirty-dot" title="Kaydedilmemiş değişiklikler"/>}</div>
       <div className="header-actions"><button className="button open-button" onClick={() => requestFile()} disabled={busy}><FolderOpen size={17}/><span>Dosya aç</span><kbd>{window.desktop?.platform === 'win32' ? 'Ctrl O' : '⌘ O'}</kbd></button><div className="save-wrapper"><button className="button primary save-button" onClick={() => setSaveMenu(!saveMenu)} disabled={busy || doc.type === 'empty'}><Download size={16}/><span>Kaydet</span><ChevronDown size={14}/></button>{saveMenu && doc.type !== 'empty' && <><button className="menu-dismiss" aria-label="Menüyü kapat" onClick={() => setSaveMenu(false)}/><div className="save-menu">{doc.type === 'pdf' && <button onClick={() => persist('original')}>PDF’yi {doc.notes.length ? 'notlarla ' : ''}kaydet</button>}<button onClick={() => persist('txt')}>Metin dosyası olarak kaydet</button><button onClick={() => persist('pdf')}>Metni PDF olarak kaydet</button></div></>}</div></div>
     </header>
       {doc.type !== 'empty' && <div className="workspace-toolbar"><div className="view-switch"><button className={mode === 'read' ? 'active' : ''} onClick={() => setMode('read')}><BookOpen size={16}/>Okuma</button><button className={mode === 'edit' ? 'active' : ''} disabled={doc.type === 'pdf' && !doc.text.trim()} onClick={() => { flushReadingPosition(); setMode('edit'); }}><Pencil size={15}/>{doc.type === 'pdf' ? 'Metni düzenle' : 'Düzenle'}</button></div><div className="toolbar-meta">{doc.type === 'pdf' ? <input className="page-jump-input" type="number" min={1} max={doc.pdf.numPages} placeholder={currentPage} aria-label="Sayfaya git" title="Sayfa numarası yazıp Enter'a bas" onKeyDown={event => { if (event.key !== 'Enter') return; event.preventDefault(); const page = parseInt(event.currentTarget.value, 10); if (Number.isFinite(page)) { goToPage(page); event.currentTarget.value = ''; event.currentTarget.blur(); } }}/> : null}{doc.type === 'pdf' ? ` / ${doc.pdf.numPages} sayfa` : `${count.toLocaleString('tr-TR')} kelime`}<span>·</span>{chapters.length > 0 && <><span className="chapter-count">{chapters.length} bölüm</span><span className="chapter-count-sep">·</span></>}yaklaşık {remainingMinutes} dk</div><div className="toolbar-actions">{chapters.length > 0 && <select className="chapter-select" title="Bölüme git" aria-label="Bölüme git" key={`chapters-${doc.type}`} value={doc.type === 'pdf' ? currentChapter : undefined} defaultValue={doc.type === 'pdf' ? undefined : ''} onChange={event => { const chapter = chapters[Number(event.currentTarget.value)]; if (chapter) goToChapter(chapter); event.currentTarget.blur(); }}><option value="" disabled>Bölüm seç</option>{chapters.map((chapter, index) => <option key={index} value={String(index)}>{(chapter.depth ? '— '.repeat(Math.min(chapter.depth, 3)) : '') + (chapter.title.length > 70 ? `${chapter.title.slice(0, 67)}…` : chapter.title)}</option>)}</select>}{doc.type === 'pdf' && <button className="text-button" disabled={busy || doc.isEncrypted} title={doc.isEncrypted ? 'Şifreli PDF’ye not eklenemiyor.' : undefined} onClick={() => { setNotePage(currentPage); setNoteDialog(true); setRunning(false); }}><StickyNote size={16}/>Not ekle{doc.notes.length > 0 && <span className="count-badge">{doc.notes.length}</span>}</button>}{iconButton(<Focus size={18}/>, { title: 'Odak modu (F)', 'aria-label': 'Odak modu', onClick: () => setFocus(!focus), className: `icon-button ${focus ? 'selected' : ''}` })}<button className={`button settings-button ${settings ? 'selected' : ''}`} onClick={() => setSettings(!settings)}><SlidersHorizontal size={16}/><span>Görünüm</span></button></div></div>}
     <main className="workspace">
       <section className="reader-area"><div className="reading-viewport" ref={viewport} onScroll={onScroll} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); const file = event.dataTransfer.files[0]; if (file) requestFile(file); }}>
-        {doc.type === 'empty' ? <div className="empty-state"><span className="empty-state-icon"><BookOpen size={28}/></span><span className="empty-state-eyebrow">OKUMAYA HAZIR</span><h1>Bir belge aç</h1><p>PDF, TXT veya Markdown dosyanı seç. Dosyayı pencereye sürükleyerek de açabilirsin.</p><button className="button primary empty-state-open" onClick={() => requestFile()} disabled={busy}><FolderOpen size={17}/><span>Dosya aç</span><kbd>{window.desktop?.platform === 'win32' ? 'Ctrl O' : '⌘ O'}</kbd></button><span className="empty-state-hint">Son açtığın belge, bir sonraki açılışta kaldığın yerden gelir.</span></div> : mode === 'edit' ? <div className="editor-card"><div className="editor-heading"><Pencil size={16}/><span>Metin düzenleyici</span><span className="editor-state">{dirty ? 'Kaydedilmemiş değişiklikler' : 'Düzenlemeye hazır'}</span></div>{doc.type === 'pdf' && <div className="edit-notice">Çıkarılan metni düzenliyorsun. PDF olarak kaydedildiğinde yeni bir sayfa düzeni oluşturulur; özgün PDF ayrıca korunur.</div>}<textarea disabled={busy} aria-label="Belge metni" className="text-editor" spellCheck={false} value={doc.text} onChange={event => { setDoc(value => ({ ...value, text: event.target.value })); setDirty(true); }} style={{ fontSize, fontFamily: font === 'serif' ? 'Lora, Georgia, serif' : 'Inter, sans-serif' }}/></div> : doc.type === 'pdf' ? <div ref={article} className="pdf-stack" style={{ width: `calc(min(640px, 100%) * ${zoom / 100})` }}>{Array.from({ length: doc.pdf.numPages }, (_, i) => <PdfPage key={`${doc.name}-${i}`} pdf={doc.pdf} number={i + 1} initialRatio={doc.pageRatios?.[i]}/>)}</div> : <article ref={article} className={`reading-paper ${font}`} style={{ '--reading-size': `${fontSize}px`, zoom: zoom / 100 }}><div className="document-eyebrow"><span>{doc.example ? 'BİRKAÇ DAKİKA, KENDİN İÇİN' : 'OKUMA ALANI'}</span><span>{doc.name.endsWith('.md') ? 'MD' : 'TXT'}</span></div><h1 data-reading-block="0">{hasTitle ? first.replace(/^#+\s*/, '') : baseName(doc.name)}</h1>{readingBlocks.map((paragraph, i) => paragraph.startsWith('#') ? <h2 data-reading-block={i + 1} key={i}>{paragraph.replace(/^#+\s*/, '')}</h2> : <p data-reading-block={i + 1} className={doc.example && i === 0 ? 'document-intro' : ''} key={i}>{paragraph}</p>)}<div className="document-end"><span/> <BookOpen size={19}/> <span/></div></article>}
+        {doc.type === 'empty' ? <div className="empty-state"><span className="empty-state-icon"><BookOpen size={28}/></span><span className="empty-state-eyebrow">OKUMAYA HAZIR</span><h1>Bir belge aç</h1><p>PDF, TXT veya Markdown dosyanı seç. Dosyayı pencereye sürükleyerek de açabilirsin.</p><button className="button primary empty-state-open" onClick={() => requestFile()} disabled={busy}><FolderOpen size={17}/><span>Dosya aç</span><kbd>{window.desktop?.platform === 'win32' ? 'Ctrl O' : '⌘ O'}</kbd></button><span className="empty-state-hint">Son açtığın belge, bir sonraki açılışta kaldığın yerden gelir.</span></div> : mode === 'edit' ? <div className="editor-card"><div className="editor-heading"><Pencil size={16}/><span>Metin düzenleyici</span><span className="editor-state">{dirty ? 'Kaydedilmemiş değişiklikler' : 'Düzenlemeye hazır'}</span></div>{doc.type === 'pdf' && <div className="edit-notice">Çıkarılan metni düzenliyorsun. PDF olarak kaydedildiğinde yeni bir sayfa düzeni oluşturulur; özgün PDF ayrıca korunur.</div>}<textarea disabled={busy} aria-label="Belge metni" className="text-editor" spellCheck={false} value={doc.text} onChange={event => { setDoc(value => ({ ...value, text: event.target.value })); setDirty(true); }} style={{ fontSize, fontFamily: font === 'serif' ? 'Lora, Georgia, serif' : 'Inter, sans-serif' }}/></div> : doc.type === 'pdf' ? <div ref={article} className="pdf-stack" style={{ width: `calc(min(640px, 100%) * ${zoom / 100})` }}>{Array.from({ length: doc.pdf.numPages }, (_, i) => <PdfPage key={`${doc.name}-${i}`} pdf={doc.pdf} number={i + 1} initialRatio={doc.pageRatios?.[i]}/>)}</div> : <article ref={article} className={`reading-paper ${font}`} style={{ '--reading-size': `${fontSize}px`, zoom: zoom / 100 }}><div className="document-eyebrow"><span>OKUMA ALANI</span><span>{doc.name.endsWith('.md') ? 'MD' : 'TXT'}</span></div><h1 data-reading-block="0">{hasTitle ? first.replace(/^#+\s*/, '') : baseName(doc.name)}</h1>{readingBlocks.map((paragraph, i) => paragraph.startsWith('#') ? <h2 data-reading-block={i + 1} key={i}>{paragraph.replace(/^#+\s*/, '')}</h2> : <p data-reading-block={i + 1} key={i}>{paragraph}</p>)}<div className="document-end"><span/> <BookOpen size={19}/> <span/></div></article>}
       </div>
       {mode === 'read' && doc.type !== 'empty' && <aside className={`speed-rail ${running && playerIdle ? 'is-idle' : ''}`} aria-label="Hız kontrolü" onPointerEnter={wakeControls} onPointerMove={wakeControls} onPointerLeave={wakeControls} onPointerDown={wakeControls} onFocus={wakeControls}><div className="speed-rail-value"><strong>{speed}</strong><span>kelime/dk</span></div><input className="speed-rail-slider" aria-label="Hız sürgüsü" aria-valuetext={`${speed} kelime/dakika`} type="range" min="60" max="450" step="5" value={speed} disabled={busy} onChange={event => { setSpeed(clampSpeed(event.target.value)); lastAdapt.current = null; wakeControls(); }} style={{ '--range-progress': `${(speed - 60) / 390 * 100}%` }}/><span className="speed-rail-hint">Hız</span></aside>}
       {doc.type !== 'empty' && <div className="reader-footer"><span>{doc.type === 'pdf' && mode === 'read' ? `Sayfa ${currentPage} / ${doc.pdf.numPages}` : 'Kendi ritminde oku.'}{mode === 'read' && ` · %${Math.round(zoom)}`}</span><div className="reading-progress"><div className="progress-track"><span style={{ width: `${progress}%` }}/></div><span>%{progress}</span></div></div>}</section>

@@ -9,7 +9,7 @@ contextBridge.exposeInMainWorld('desktop', {
     return ipcRenderer.invoke('document:open-dropped', filePath);
   },
   confirmDocument: (token) => ipcRenderer.invoke('document:confirm', token),
-  discardDocument: (token) => ipcRenderer.invoke('document:discard', token),
+  discardDocument: (token, options = {}) => ipcRenderer.invoke('document:discard', token, options.forget !== false),
   updateDocumentPosition: (token, position) => ipcRenderer.send('document:update-position', token, position),
   flushDocumentPosition: (token, position) => ipcRenderer.sendSync('document:flush-position', token, position),
   saveDocument: (data) => ipcRenderer.invoke('document:save', data),

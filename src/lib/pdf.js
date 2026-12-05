@@ -167,22 +167,6 @@ export async function openPdf(bytes) {
   }
 }
 
-export async function renderPdfPage(pdf, pageNumber, canvas, scale = 1.2) {
-  if (!Number.isFinite(scale) || scale <= 0) throw new Error('PDF yakınlaştırma değeri geçersiz.');
-  const page = await pdf.getPage(pageNumber);
-  const viewport = page.getViewport({ scale });
-  const ratio = globalThis.devicePixelRatio || 1;
-  canvas.width = Math.ceil(viewport.width * ratio);
-  canvas.height = Math.ceil(viewport.height * ratio);
-  canvas.style.width = `${viewport.width}px`;
-  canvas.style.height = `${viewport.height}px`;
-  return page.render({
-    canvas,
-    viewport,
-    transform: ratio === 1 ? null : [ratio, 0, 0, ratio, 0, 0],
-  });
-}
-
 async function loadFontBytes() {
   if (!fontBytesPromise) {
     fontBytesPromise = fetch(FONT_URL)

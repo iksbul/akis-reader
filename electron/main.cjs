@@ -9,8 +9,10 @@ const {
   fingerprintsEqual,
   normalizePosition,
 } = require('./resume-state.cjs');
+const { DOCUMENT_CHANGED, documentError, isStaleResumeError } = require('./resume-errors.cjs');
 
 const MAX_DOCUMENT_BYTES = 100 * 1024 * 1024;
+const MAX_SAVE_BYTES = 200 * 1024 * 1024;
 const SUPPORTED_EXTENSIONS = new Set(['pdf', 'txt', 'md', 'text']);
 let window;
 let dirty = false;
@@ -46,18 +48,18 @@ function sameStoredDocument(left, right) {
 }
 
 async function readDocument(filePath) {
-  if (typeof filePath !== 'string' || !path.isAbsolute(filePath)) throw new Error('Geçersiz dosya yolu.');
+  if (typeof filePath !== 'string' || !path.isAbsolute(filePath)) throw documentError('Geçersiz dosya yolu.');
   const extension = path.extname(filePath).slice(1).toLowerCase();
-  if (!SUPPORTED_EXTENSIONS.has(extension)) throw new Error('PDF, TXT veya Markdown dosyası seç.');
+  if (!SUPPORTED_EXTENSIONS.has(extension)) throw documentError('PDF, TXT veya Markdown dosyası seç.');
   const before = await fs.stat(filePath);
-  if (!before.isFile()) throw new Error('Seçilen öğe bir dosya değil.');
-  if (before.size > MAX_DOCUMENT_BYTES) throw new Error('En fazla 100 MB büyüklüğünde belge açabilirsin.');
+  if (!before.isFile()) throw documentError('Seçilen öğe bir dosya değil.');
+  if (before.size > MAX_DOCUMENT_BYTES) throw documentError('En fazla 100 MB büyüklüğünde belge açabilirsin.');
   const bytes = new Uint8Array(await fs.readFile(filePath));
   const after = await fs.stat(filePath);
   const beforeFingerprint = fingerprintFromStat(before);
   const fingerprint = fingerprintFromStat(after);
   if (!fingerprintsEqual(beforeFingerprint, fingerprint) || bytes.byteLength !== fingerprint.size) {
-    throw new Error('Dosya okunurken değişti. Birkaç saniye sonra tekrar dene.');
+    throw documentError('Dosya okunurken değişti. Birkaç saniye sonra tekrar dene.', DOCUMENT_CHANGED);
   }
   return { filePath, name: path.basename(filePath), bytes, fingerprint };
 }
@@ -163,10 +165,14 @@ ipcMain.handle('document:restore', async (event) => {
     const document = await readDocument(saved.path);
     const position = fingerprintsEqual(document.fingerprint, saved.fingerprint) ? saved.position : null;
     return issueDocument(document, { position, restoreState: saved });
-  } catch {
+  } catch (error) {
     pendingDocuments.clear();
     activeDocument = null;
-    await clearResumeState();
+    if (isStaleResumeError(error)) {
+      await clearResumeState();
+    } else {
+      console.error('Son belge geri yüklenemedi; kayıt korundu.', error);
+    }
     return null;
   }
 });
@@ -180,13 +186,13 @@ ipcMain.handle('document:confirm', async (event, token) => {
   await resumeStore.replace(storedState(activeDocument));
   return true;
 });
-ipcMain.handle('document:discard', async (event, token) => {
+ipcMain.handle('document:discard', async (event, token, forget = true) => {
   assertValidSender(event);
   if (!validToken(token)) throw new Error('Geçersiz belge kimliği.');
   const candidate = pendingDocuments.get(token);
   if (!candidate) return false;
   pendingDocuments.delete(token);
-  if (candidate.restoreState && sameStoredDocument(resumeStore.current(), candidate.restoreState)) {
+  if (forget && candidate.restoreState && sameStoredDocument(resumeStore.current(), candidate.restoreState)) {
     activeDocument = null;
     await clearResumeState();
   }
@@ -195,8 +201,11 @@ ipcMain.handle('document:discard', async (event, token) => {
 ipcMain.handle('document:save', async (event, data) => {
   assertValidSender(event);
   if (!data || typeof data.name !== 'string' || !['pdf', 'txt', 'md'].includes(data.extension)) throw new Error('Geçersiz dosya.');
-  const bytes = new Uint8Array(data.bytes);
-  if (bytes.byteLength > 200 * 1024 * 1024) throw new Error('Belge kaydetmek için çok büyük.');
+  const raw = data.bytes;
+  const length = raw?.byteLength ?? raw?.length;
+  if (!Number.isInteger(length) || length < 0) throw new Error('Geçersiz dosya.');
+  if (length > MAX_SAVE_BYTES) throw new Error('Belge kaydetmek için çok büyük.');
+  const bytes = new Uint8Array(raw);
   const result = await dialog.showSaveDialog(window, { title: 'Belgeyi kaydet', defaultPath: path.basename(data.name), filters: [{ name: data.extension.toUpperCase(), extensions: [data.extension] }] });
   if (result.canceled) return null;
   await fs.writeFile(result.filePath, bytes);
@@ -230,7 +239,7 @@ ipcMain.on('document:flush-position', (event, token, value) => {
   }
 });
 ipcMain.on('document:dirty', (event, value) => { if (validSender(event)) { dirty = Boolean(value); window.setDocumentEdited(dirty); } });
-ipcMain.on('window:set-fullscreen', (event, value) => { if (validSender(event)) window.setFullScreen(Boolean(value)); });;
+ipcMain.on('window:set-fullscreen', (event, value) => { if (validSender(event)) window.setFullScreen(Boolean(value)); });
 app.whenReady().then(async () => {
   resumeStore = new ResumeStateStore(path.join(app.getPath('userData'), 'akis', 'resume-state.json'));
   try { await resumeStore.load(); } catch (error) {
