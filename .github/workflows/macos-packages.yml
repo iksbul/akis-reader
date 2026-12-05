@@ -1,0 +1,80 @@
+name: macOS packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (ör. v1.2.0)'
+        required: true
+        default: 'v1.2.0'
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: macos-${{ inputs.tag || github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: macOS ${{ matrix.arch }}
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.event.release.tag_name }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build renderer
+        run: pnpm build
+
+      - name: Package macOS app
+        run: node scripts/package.mjs darwin ${{ matrix.arch }}
+
+      - name: Ad-hoc sign and verify
+        run: |
+          APP="dist-app/Akis-darwin-${{ matrix.arch }}/Akis.app"
+          test -d "$APP"
+          codesign --force --deep --sign - --timestamp=none "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dv "$APP" 2>&1 | grep -E "Identifier|Signature"
+
+      - name: Create DMG
+        run: |
+          VERSION="$(node -p "JSON.parse(require('fs').readFileSync('package.json', 'utf8')).version")"
+          STAGE="dmg-${{ matrix.arch }}"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          cp -R "dist-app/Akis-darwin-${{ matrix.arch }}/Akis.app" "$STAGE/"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname "Akis" -srcfolder "$STAGE" -ov -format UDZO "Akis-${VERSION}-${{ matrix.arch }}.dmg"
+          ls -lh "Akis-${VERSION}-${{ matrix.arch }}.dmg"
+
+      - name: Upload DMG to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(node -p "JSON.parse(require('fs').readFileSync('package.json', 'utf8')).version")"
+          gh release upload "$TAG" "Akis-${VERSION}-${{ matrix.arch }}.dmg" --clobber

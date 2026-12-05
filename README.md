@@ -17,11 +17,11 @@ Mac ve Windows için sade PDF ve metin okuma/düzenleme uygulaması. Dosyalar ye
 
 ## Paketleri açma
 
-Mac ZIP dosyasını çıkarıp **Akis.app** uygulamasını aç. Apple Silicon ve Intel paketleri ayrıdır.
+macOS için **Akis-1.2.0-arm64.dmg** (Apple Silicon) veya **Akis-1.2.0-x64.dmg** (Intel) dosyasını indir. DMG’yi aç, **Akis** uygulamasını **Applications** klasörüne sürükle. Paket notarized olmadığı için ilk açılışta macOS “doğrulanamadı” uyarısı gösterebilir; **Sistem Ayarları → Gizlilik ve Güvenlik → Yine de Aç** ile bir kez onayla. Terminal komutu gerekmez.
 
 Windows için **Akis-Windows-Portable.exe** tek dosyalık sürümdür. Kurulum veya ZIP çıkarma gerekmez; dosyaya çift tıklayınca uygulama açılır. Gerekli dosyalar çalışırken her açılışa ait geçici bir klasöre çıkarılır, uygulama kapanınca bu klasör temizlenir. Tema ve hız tercihleri kullanıcı profilinde saklanır. Alternatif Windows ZIP paketini bir klasöre çıkarıp içindeki **Akis.exe** dosyasını açabilirsin; bu yöntemde yanındaki dosyalar aynı klasörde kalmalıdır.
 
-Bu 1.0.3 geliştirme sürümü dağıtım sertifikasıyla imzalanmamıştır. Mac Apple Silicon üzerinde PDF açma, odak kontrollerinin gizlenmesi, trackpad/yön tuşu hız ayrımı ve kapanıp açınca okuma konumunun geri gelmesi uygulama içinde kontrol edilmiştir. Windows ve Intel Mac için 1.0.3 paketleri bu turda yeniden oluşturulmamıştır.
+Bu 1.2.0 sürümünde Windows paketi imzasız, macOS paketi ise yalnızca ad-hoc imzalıdır ve notarized değildir. Bu nedenle ilk açılışta işletim sistemi güvenlik uyarısı gösterebilir.
 
 ## Bu sürümün sınırları
 
