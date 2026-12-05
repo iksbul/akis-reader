@@ -11,17 +11,17 @@ Mac ve Windows için sade PDF ve metin okuma/düzenleme uygulaması. Dosyalar ye
 - **Görünüm:** Aydınlık, Kâğıt ve Gece temaları; metinlerde yazı boyutu ve Lora/Inter seçimi; PDF’de yakınlaştırma. Gece ve Kâğıt temaları PDF sayfalarına da uygulanır; görseller de ekran üzerinde renk dönüşümünden geçer. Kaydedilen PDF’nin özgün renkleri korunur.
 - **Otomatik kaydırma:** Oynat düğmesi veya Boşluk ile başlat/duraklat. Hız 60–450 kelime/dakika arasında ayarlanır. Sağ kenardaki dikey sürgüyü yukarı çekince hız artar, aşağı çekince azalır; odak modunda da kullanılabilir. Hızıma uyum sağla açıkken yalnızca yukarı tuşu hızı %10 azaltır, aşağı tuşu %5 artırır. Fare tekeri ve trackpad ile normal kaydırma hızı değiştirmez. Düzeltmeler arasında iki saniye beklenir; basılı tutulan tuş tekrarları hızı değiştirmez. Düzenlerken otomatik kaydırma durur.
 - **Odak modu:** F ile açıp kapat. Okuma başladıktan üç saniye sonra oynatıcı, sağdaki hız sürgüsü, odak modundan çık düğmesi ve alttaki sayfa/yüzde çubuğu tamamen görünmez olur. Fare, trackpad veya klavye etkinliğinde geri gelir. Escape veya “Odak modundan çık” ile odak modunu kapat.
-- **Kaldığın yer:** Uygulama yeniden açıldığında son belgeyi ve PDF’de sayfa içindeki, metinde paragraf içindeki okuma noktasını geri yükler. Dosya taşınmış, silinmiş veya değiştirilmişse güvenli biçimde örnek belgeye ya da belgenin başına döner.
+- **Kaldığın yer:** Uygulama yeniden açıldığında son belgeyi ve PDF’de sayfa içindeki, metinde paragraf içindeki okuma noktasını geri yükler. Dosya taşınmış, silinmiş veya değiştirilmişse uygulama belge açmadan boş okuma ekranında başlar; dosyayı yeniden açtığında okuma baştan başlar.
 - **Yakınlaştırma:** Okuma sırasında +/− veya sayısal klavyedeki +/− ile belgeyi %60–200 arasında yakınlaştır. Mac dokunmatik yüzeyinde iki parmakla büyütme/küçültme hareketi ve Command+fare kaydırma desteklenir; normal kaydırma okumayı sürdürür. Yakınlaştırma menüleri büyütmez. Metin yazarken bu kısayollar devreye girmez.
 - **Kısayollar:** Mac’te Command+O / Command+S; Windows’ta Ctrl+O / Ctrl+S.
 
 ## Paketleri açma
 
-macOS için **Akis-1.2.0-arm64.dmg** (Apple Silicon) veya **Akis-1.2.0-x64.dmg** (Intel) dosyasını indir. DMG’yi aç, **Akis** uygulamasını **Applications** klasörüne sürükle. Paket notarized olmadığı için ilk açılışta macOS “doğrulanamadı” uyarısı gösterebilir; **Sistem Ayarları → Gizlilik ve Güvenlik → Yine de Aç** ile bir kez onayla. Terminal komutu gerekmez.
+macOS için **Akis-1.2.1-arm64.dmg** (Apple Silicon) veya **Akis-1.2.1-x64.dmg** (Intel) dosyasını indir. DMG’yi aç, **Akis** uygulamasını **Applications** klasörüne sürükle. Paket notarized olmadığı için ilk açılışta macOS “doğrulanamadı” uyarısı gösterebilir; **Sistem Ayarları → Gizlilik ve Güvenlik → Yine de Aç** ile bir kez onayla. Terminal komutu gerekmez.
 
 Windows için **Akis-Windows-Portable.exe** tek dosyalık sürümdür. Kurulum veya ZIP çıkarma gerekmez; dosyaya çift tıklayınca uygulama açılır. Gerekli dosyalar çalışırken her açılışa ait geçici bir klasöre çıkarılır, uygulama kapanınca bu klasör temizlenir. Tema ve hız tercihleri kullanıcı profilinde saklanır. Alternatif Windows ZIP paketini bir klasöre çıkarıp içindeki **Akis.exe** dosyasını açabilirsin; bu yöntemde yanındaki dosyalar aynı klasörde kalmalıdır.
 
-Bu 1.2.0 sürümünde Windows paketi imzasız, macOS paketi ise yalnızca ad-hoc imzalıdır ve notarized değildir. Bu nedenle ilk açılışta işletim sistemi güvenlik uyarısı gösterebilir.
+Bu 1.2.1 sürümünde Windows paketi imzasız, macOS paketi ise yalnızca ad-hoc imzalıdır ve notarized değildir. Bu nedenle ilk açılışta işletim sistemi güvenlik uyarısı gösterebilir.
 
 ## Bu sürümün sınırları
 
