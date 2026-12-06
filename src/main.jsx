@@ -79,6 +79,7 @@ function restoreViewportAnchor(el, saved) {
 function PdfPage({ pdf, number, initialRatio = 1.414 }) {
   const holder = useRef(null), canvas = useRef(null);
   const [visible, setVisible] = useState(false), [ratio, setRatio] = useState(initialRatio), [error, setError] = useState(''), [width, setWidth] = useState(0);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const observer = new IntersectionObserver(([entry]) => { setVisible(entry.isIntersecting); }, { root: document.querySelector('.reading-viewport'), rootMargin: '650px' });
     observer.observe(holder.current);
@@ -89,9 +90,13 @@ function PdfPage({ pdf, number, initialRatio = 1.414 }) {
     observer.observe(holder.current);
     return () => observer.disconnect();
   }, []);
+  // A page that left the viewport can come back with its first render already
+  // cancelled. Give each visit a fresh budget so a retry is possible again.
+  useEffect(() => { if (!visible) setAttempt(0); }, [visible]);
   useEffect(() => {
     if (!visible || !width) return;
-    let canceled = false, task;
+    let canceled = false, task, retryTimer;
+    setError('');
     (async () => {
       const page = await pdf.getPage(number);
       if (canceled) return;
@@ -103,9 +108,18 @@ function PdfPage({ pdf, number, initialRatio = 1.414 }) {
       canvas.current.height = Math.ceil(viewport.height * dpr);
       task = page.render({ canvasContext: canvas.current.getContext('2d'), viewport, transform: [dpr, 0, 0, dpr, 0, 0] });
       await task.promise;
-    })().catch((err) => { if (!canceled && err.name !== 'RenderingCancelledException') setError('Bu sayfa görüntülenemedi.'); });
-    return () => { canceled = true; task?.cancel(); if (canvas.current) { canvas.current.width = 0; canvas.current.height = 0; } };
-  }, [pdf, number, visible, width]);
+    })().catch((err) => {
+      if (canceled || err?.name === 'RenderingCancelledException') return;
+      // Transient failures are common while scrolling fast. Retrying in place
+      // replaces the old workaround of scrolling the page out and back.
+      if (attempt < 2) {
+        retryTimer = setTimeout(() => { if (!canceled) setAttempt(value => value + 1); }, 150);
+        return;
+      }
+      setError('Bu sayfa görüntülenemedi.');
+    });
+    return () => { canceled = true; clearTimeout(retryTimer); task?.cancel(); if (canvas.current) { canvas.current.width = 0; canvas.current.height = 0; } };
+  }, [pdf, number, visible, width, attempt]);
   return <div ref={holder} className="pdf-page" data-page={number} style={{ aspectRatio: `1 / ${ratio}` }}><canvas ref={canvas}/>{error && <p>{error}</p>}<span className="page-label">{number}</span></div>;
 }
 
