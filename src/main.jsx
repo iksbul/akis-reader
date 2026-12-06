@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState, useMemo, useCallba
 import { createRoot } from 'react-dom/client';
 import { BookOpen, FolderOpen, Download, SlidersHorizontal, ChevronDown, Play, Pause, Minus, Plus, Check, X, Pencil, FileText, ArrowUp, ArrowDown, Sparkles, StickyNote, Focus, Sun, Moon, Monitor } from 'lucide-react';
 import { openPdf, exportTextPdf, exportPdfWithNotes } from './lib/pdf';
+import { closePdf } from './lib/pdf-lifecycle.mjs';
 import { clampSpeed, adaptSpeed, shouldAdapt } from './lib/adaptive.mjs';
 import { clampZoom, zoomFromWheel, recognizeZoomKey } from './lib/zoom.mjs';
 import { anchoredScrollTop, itemOffsetRatio, normalizeReadingPosition, scrollProgress, scrollTopFromProgress } from './lib/reading-position.mjs';
@@ -461,7 +462,7 @@ function App() {
       const restored = normalizeReadingPosition(file.position);
       clearTimeout(positionTimer.current);
       positionTimer.current = null;
-      doc.pdf?.destroy();
+      await closePdf(doc.pdf);
       parsedPdf = null;
       documentToken.current = file.token || null;
       pendingRestore.current = restored;
@@ -472,10 +473,11 @@ function App() {
       viewport.current.scrollTop = 0;
       return true;
     } catch (error) {
-      try { await parsedPdf?.destroy(); } catch { /* Keep the opening error. */ }
+      await closePdf(parsedPdf);
       // Keep the saved pointer on a failed restore so a temporary or corrupt
       // file can be retried later; the main process clears genuinely stale paths.
       if (file.token) await window.desktop?.discardDocument(file.token, { forget: false });
+      console.error('Belge açılamadı:', error);
       notify(error.message || 'Dosya açılamadı.');
       return false;
     }
