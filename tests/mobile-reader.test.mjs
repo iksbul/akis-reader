@@ -13,6 +13,9 @@ import {
   clampOffset,
   progressFromOffset,
   offsetFromProgress,
+  scrollProgress,
+  clampScrollTop,
+  autoScrollPxPerSecond,
 } from '../src/mobile/mobile-reader.mjs';
 
 test('clampFontSize clamps to mobile range and rounds', () => {
@@ -78,4 +81,30 @@ test('offset helpers map offsets and progress safely', () => {
   assert.equal(progressFromOffset(0, 100), 0);
   assert.equal(progressFromOffset(50, 100), 0.5);
   assert.equal(offsetFromProgress(0.5, 100), 50);
+});
+
+test('scrollProgress and clampScrollTop follow scroll distance safely', () => {
+  assert.equal(scrollProgress(0, 2000, 800), 0);
+  assert.equal(scrollProgress(600, 2000, 800), 0.5);
+  assert.equal(scrollProgress(1200, 2000, 800), 1);
+  assert.equal(scrollProgress(5000, 2000, 800), 1);
+  assert.equal(scrollProgress(-50, 2000, 800), 0);
+  // Content shorter than the viewport has no scroll range.
+  assert.equal(scrollProgress(100, 500, 800), 0);
+  assert.equal(clampScrollTop(-10, 2000, 800), 0);
+  assert.equal(clampScrollTop(500, 2000, 800), 500);
+  assert.equal(clampScrollTop(5000, 2000, 800), 1200);
+  assert.equal(clampScrollTop(1000, 2000, 500), 1000);
+  assert.equal(clampScrollTop(2000, 2000, 500), 1500);
+});
+
+test('autoScrollPxPerSecond converts reading speed using rendered height', () => {
+  // 180 wpm = 3 words/s; 1000 words over 4000px => 4px per word => 12px/s.
+  assert.equal(autoScrollPxPerSecond(4000, 1000, 180), 12);
+  // Doubling the font size doubles the pixel speed for the same WPM.
+  assert.equal(autoScrollPxPerSecond(8000, 1000, 180), 24);
+  assert.equal(autoScrollPxPerSecond(4000, 1000, 360), 24);
+  // Speed is clamped to the supported range and empty docs stay safe.
+  assert.equal(autoScrollPxPerSecond(4000, 1000, 10), (60 / 60) * 4);
+  assert.equal(autoScrollPxPerSecond(0, 0, 180), 0);
 });

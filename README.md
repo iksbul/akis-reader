@@ -19,23 +19,25 @@ Mac, Windows ve Android için sade PDF ve metin okuma/düzenleme uygulaması. Do
 
 ### Android (mobil arayüz)
 
-- **Sade okuma ekranı:** Metin ekran genişliğine sığar; yatay kaydırma veya kırpılan satır olmaz. Sayfalar sütunlara bölünür ve `Sayfa X / Y` göstergesi ile ilerleme çubuğu güncellenir.
-- **Yazı boyutu:** İki parmakla büyütme/küçültme veya ayarlar panelindeki A−/A+ düğmeleri yalnızca metni büyütür (16–34 px); metin yeniden akar, sayfa sayısı artar ve okunan yer korunur.
+- **Sade okuma ekranı:** Metin ekran genişliğine sığar; yatay kaydırma veya kırpılan satır olmaz. Varsayılan okuma biçimi sayfanın aşağı doğru sürekli kaymasıdır; `%X okundu` göstergesi ve ilerleme çubuğu kaydırdıkça güncellenir.
+- **Sayfa sayfa isteğe bağlı:** Ayarlar panelindeki **Okuma biçimi** bölümünden `Sayfa sayfa` seçilirse metin sütunlara bölünür, `Sayfa X / Y` göstergesi kullanılır ve yatay kaydırma sayfa değiştirir. Varsayılan `Kaydırma` seçeneğine dönüldüğünde okunan yer korunur.
+- **Yazı boyutu:** İki parmakla büyütme/küçültme veya ayarlar panelindeki A−/A+ düğmeleri yalnızca metni büyütür (16–34 px); metin yeniden akar, içerik uzar ve okunan yer korunur.
 - **Hız okları:** Sağ kenardaki dikey iki ok okuma hızını 15 kelime/dk adımlarla artırır veya azaltır (60–450 kelime/dk). Hız uygulama yeniden açıldığında korunur.
-- **Otomatik sayfa çevirme:** Alt çubuktaki oynat/duraklat düğmesi sayfaları kelime/dk hızına göre çevirir ve son sayfada durur. Önceki/sonraki düğmeleri ve yatay kaydırma hareketi de sayfa değiştirir.
+- **Otomatik kaydırma:** Alt çubuktaki oynat/duraklat düğmesi içeriği kelime/dk hızına göre aşağı kaydırır ve belgenin sonunda durur. Metne dokunmak veya kaydırmak oynatmayı duraklatır. `Sayfa sayfa` biçiminde sayfaları kelime/dk hızına göre çevirir; önceki/sonraki düğmeleri ve yatay kaydırma hareketi sayfa değiştirir.
+- **Alt çubuk:** Kaydırma biçiminde önceki/sonraki düğmeleri bir ekran yukarı/aşağı kaydırır.
 - **Belge açma ve kaydetme:** PDF, UTF-8 TXT ve Markdown dosyaları sistem dosya seçicisinden açılır. Kaydetme, Android'in paylaş/kaydet sayfasını açar; PDF'ler özgün baytlarıyla, metinler UTF-8 olarak kaydedilir. Paylaşım yolu 60 MB ile sınırlıdır.
-- **Ayarlar paneli:** Alttan açılan panelden Aydınlık/Kâğıt/Gece teması, Kitap/Sade/Berrak yazı tipi ve yazı boyutu seçilir; başka belge açılabilir veya belge kaydedilebilir. Panel arka plana dokununca, kapat düğmesiyle veya geri tuşuyla kapanır.
-- **Kaldığın yer ve geri tuşu:** Son belge ve okuma konumu uygulama deposunda (IndexedDB) tutulur; uygulama yeniden açıldığında kaldığın yerden devam eder. Geri tuşu açık paneli kapatır, otomatik çevirmeyi durdurur; aksi halde konumu kaydedip uygulamadan çıkar.
+- **Ayarlar paneli:** Alttan açılan panelden okuma biçimi (Kaydırma / Sayfa sayfa), Aydınlık/Kâğıt/Gece teması, Kitap/Sade/Berrak yazı tipi ve yazı boyutu seçilir; başka belge açılabilir veya belge kaydedilebilir. Panel arka plana dokununca, kapat düğmesiyle veya geri tuşuyla kapanır.
+- **Kaldığın yer ve geri tuşu:** Son belge ve okuma konumu uygulama deposunda (IndexedDB) tutulur; uygulama yeniden açıldığında kaldığın yerden devam eder. Geri tuşu açık paneli kapatır, otomatik kaydırmayı durdurur; aksi halde konumu kaydedip uygulamadan çıkar.
 
 ## Paketleri açma
 
-macOS için **Akis-1.4.0-arm64.dmg** (Apple Silicon) veya **Akis-1.4.0-x64.dmg** (Intel) dosyasını indir. DMG’yi aç, **Akis** uygulamasını **Applications** klasörüne sürükle. Paket notarized olmadığı için ilk açılışta macOS “doğrulanamadı” uyarısı gösterebilir; **Sistem Ayarları → Gizlilik ve Güvenlik → Yine de Aç** ile bir kez onayla. Terminal komutu gerekmez.
+macOS için **Akis-1.4.1-arm64.dmg** (Apple Silicon) veya **Akis-1.4.1-x64.dmg** (Intel) dosyasını indir. DMG’yi aç, **Akis** uygulamasını **Applications** klasörüne sürükle. Paket notarized olmadığı için ilk açılışta macOS “doğrulanamadı” uyarısı gösterebilir; **Sistem Ayarları → Gizlilik ve Güvenlik → Yine de Aç** ile bir kez onayla. Terminal komutu gerekmez.
 
-Android için **Akis-1.4.0-Android.apk** dosyasını indir. APK’yi telefonda aç ve **Bilinmeyen kaynaklardan yüklemeye izin ver** onayını ver; uygulama Android 6.0 ve üzerinde çalışır. Güncelleme için yeni APK’yi aynı şekilde yükle; okuma konumu ve son belge korunur.
+Android için **Akis-1.4.1-Android.apk** dosyasını indir. APK’yi telefonda aç ve **Bilinmeyen kaynaklardan yüklemeye izin ver** onayını ver; uygulama Android 6.0 ve üzerinde çalışır. Güncelleme için yeni APK’yi aynı şekilde yükle; okuma konumu ve son belge korunur.
 
 Windows için **Akis-Windows-Portable.exe** tek dosyalık sürümdür. Kurulum veya ZIP çıkarma gerekmez; dosyaya çift tıklayınca uygulama açılır. Gerekli dosyalar çalışırken her açılışa ait geçici bir klasöre çıkarılır, uygulama kapanınca bu klasör temizlenir. Tema ve hız tercihleri kullanıcı profilinde saklanır. Alternatif Windows ZIP paketini bir klasöre çıkarıp içindeki **Akis.exe** dosyasını açabilirsin; bu yöntemde yanındaki dosyalar aynı klasörde kalmalıdır.
 
-Bu 1.4.0 sürümünde Windows paketi imzasız, macOS paketi ise yalnızca ad-hoc imzalıdır ve notarized değildir. Android APK’si release anahtarıyla imzalanır ancak Google Play dışında dağıtıldığı için ilk kurulumda bilinmeyen kaynak onayı gerekir.
+Bu 1.4.1 sürümünde Windows paketi imzasız, macOS paketi ise yalnızca ad-hoc imzalıdır ve notarized değildir. Android APK’si release anahtarıyla imzalanır ancak Google Play dışında dağıtıldığı için ilk kurulumda bilinmeyen kaynak onayı gerekir.
 
 ## Bu sürümün sınırları
 

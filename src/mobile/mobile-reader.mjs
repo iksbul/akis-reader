@@ -47,6 +47,26 @@ export function pageTurnDelayMs(wordsOnCurrentPage, wpm) {
   return (words / speed) * 60_000;
 }
 
+// Continuous scroll is the default reading mode: progress follows the scroll
+// distance, and auto-turn moves the content at the selected words per minute.
+export function scrollProgress(scrollTop, scrollHeight, clientHeight) {
+  const max = Math.max(0, (Number(scrollHeight) || 0) - (Number(clientHeight) || 0));
+  if (max <= 0) return 0;
+  return Math.min(1, Math.max(0, (Number(scrollTop) || 0) / max));
+}
+
+export function clampScrollTop(value, scrollHeight, clientHeight) {
+  const max = Math.max(0, (Number(scrollHeight) || 0) - (Number(clientHeight) || 0));
+  return Math.min(max, Math.max(0, Number(value) || 0));
+}
+
+export function autoScrollPxPerSecond(contentHeight, wordCount, wpm) {
+  const height = Math.max(0, Number(contentHeight) || 0);
+  const words = Math.max(1, Number(wordCount) || 0);
+  const speed = clampMobileSpeed(wpm);
+  return (speed / 60) * (height / words);
+}
+
 function isHeading(line) {
   return /^#{1,6}\s+/.test(line);
 }

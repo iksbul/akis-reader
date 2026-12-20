@@ -162,7 +162,33 @@ html, body {
 .m-primary-btn:active { transform: translateY(1px); }
 .m-primary-btn:disabled { opacity: 0.5; }
 
-/* Page window / column pagination */
+/* Continuous vertical scroll — the default reading mode */
+.m-scroll {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  touch-action: pan-y;
+}
+.m-scroll::-webkit-scrollbar { display: none; }
+.m-scroll-content {
+  position: relative;
+  padding: 14px calc(var(--m-pad) + var(--m-gutter)) calc(40px + env(safe-area-inset-bottom, 0px)) var(--m-pad);
+  font-family: var(--m-font);
+  font-size: var(--m-font-size);
+  line-height: 1.75;
+  color: var(--m-text);
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  hyphens: auto;
+  orphans: 2;
+  widows: 2;
+}
+
+/* Page window / column pagination (optional "Sayfa sayfa" mode) */
 .m-page-window {
   position: absolute;
   inset: 0;
