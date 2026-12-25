@@ -9,6 +9,7 @@ import {
   wordsInRange,
   pageTurnDelayMs,
   buildBlocks,
+  pdfPageStarts,
   findBlockAtOffset,
   clampOffset,
   progressFromOffset,
@@ -58,17 +59,32 @@ test('pageTurnDelayMs derives delay from words and WPM', () => {
   assert.equal(pageTurnDelayMs(0, 180), (1 / 180) * 60000);
 });
 
-test('buildBlocks splits paragraphs and recognizes markdown headings', () => {
-  const blocks = buildBlocks('Başlık\n\nBirinci paragraf.\nİkinci satır.\n\n## Bölüm\n\nSon.', { markdown: true });
+test('buildBlocks preserves source lines inside paragraphs and recognizes markdown headings', () => {
+  const source = 'Başlık\n\nBirinci paragraf.\nİkinci satır.\n\n## Bölüm\n\nSon.';
+  const blocks = buildBlocks(source, { markdown: true });
   assert.deepEqual(blocks.map((b) => ({ type: b.type, text: b.text })), [
     { type: 'paragraph', text: 'Başlık' },
-    { type: 'paragraph', text: 'Birinci paragraf.' },
-    { type: 'paragraph', text: 'İkinci satır.' },
+    { type: 'paragraph', text: 'Birinci paragraf.\nİkinci satır.' },
     { type: 'heading', text: 'Bölüm' },
     { type: 'paragraph', text: 'Son.' },
   ]);
-  assert.ok(blocks.every((b) => b.end >= b.start));
+  assert.ok(blocks.every((b) => source.slice(b.start, b.end) === b.text || b.type === 'heading'));
   assert.equal(blocks[0].start, 0);
+});
+
+test('buildBlocks keeps PDF pages and their lines faithful without re-chunking', () => {
+  const page1 = 'İlk cümle. İkinci cümle. Üçüncü cümle.\nDevam eden satır.';
+  const page2 = 'İkinci sayfa ilk satır.\nİkinci sayfa son satır.';
+  const source = `${page1}\n\n${page2}`;
+  const pageStarts = pdfPageStarts([page1, page2]);
+  assert.deepEqual(pageStarts, [0, page1.length + 2]);
+  const blocks = buildBlocks(source, { pageStarts });
+  assert.deepEqual(blocks.map((b) => ({ type: b.type, text: b.text, page: b.page })), [
+    { type: 'paragraph', text: page1, page: 1 },
+    { type: 'paragraph', text: page2, page: 2 },
+  ]);
+  assert.equal(source.slice(blocks[0].start, blocks[0].end), page1);
+  assert.equal(source.slice(blocks[1].start, blocks[1].end), page2);
 });
 
 test('offset helpers map offsets and progress safely', () => {

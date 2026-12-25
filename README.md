@@ -19,7 +19,7 @@ Mac, Windows ve Android için sade PDF ve metin okuma/düzenleme uygulaması. Do
 
 ### Android (mobil arayüz)
 
-- **Sade okuma ekranı:** Metin ekran genişliğine sığar; yatay kaydırma veya kırpılan satır olmaz. Varsayılan okuma biçimi sayfanın aşağı doğru sürekli kaymasıdır; `%X okundu` göstergesi ve ilerleme çubuğu kaydırdıkça güncellenir.
+- **Sade okuma ekranı:** Metin ekran genişliğine sığar; yatay kaydırma veya kırpılan satır olmaz. PDF'deki satır, paragraf ve sayfa ayrımları korunur; metin kendiliğinden paragraflara bölünmez. Varsayılan okuma biçimi sayfanın aşağı doğru sürekli kaymasıdır; `%X okundu` göstergesi ve ilerleme çubuğu kaydırdıkça güncellenir.
 - **Sayfa sayfa isteğe bağlı:** Ayarlar panelindeki **Okuma biçimi** bölümünden `Sayfa sayfa` seçilirse metin sütunlara bölünür, `Sayfa X / Y` göstergesi kullanılır ve yatay kaydırma sayfa değiştirir. Varsayılan `Kaydırma` seçeneğine dönüldüğünde okunan yer korunur.
 - **Yazı boyutu:** İki parmakla büyütme/küçültme veya ayarlar panelindeki A−/A+ düğmeleri yalnızca metni büyütür (16–34 px); metin yeniden akar, içerik uzar ve okunan yer korunur.
 - **Hız okları:** Sağ kenardaki dikey iki ok okuma hızını 15 kelime/dk adımlarla artırır veya azaltır (60–450 kelime/dk). Hız uygulama yeniden açıldığında korunur.
@@ -31,13 +31,13 @@ Mac, Windows ve Android için sade PDF ve metin okuma/düzenleme uygulaması. Do
 
 ## Paketleri açma
 
-macOS için **Akis-1.4.1-arm64.dmg** (Apple Silicon) veya **Akis-1.4.1-x64.dmg** (Intel) dosyasını indir. DMG’yi aç, **Akis** uygulamasını **Applications** klasörüne sürükle. Paket notarized olmadığı için ilk açılışta macOS “doğrulanamadı” uyarısı gösterebilir; **Sistem Ayarları → Gizlilik ve Güvenlik → Yine de Aç** ile bir kez onayla. Terminal komutu gerekmez.
+macOS için **Akis-1.4.2-arm64.dmg** (Apple Silicon) veya **Akis-1.4.2-x64.dmg** (Intel) dosyasını indir. DMG’yi aç, **Akis** uygulamasını **Applications** klasörüne sürükle. Paket notarized olmadığı için ilk açılışta macOS “doğrulanamadı” uyarısı gösterebilir; **Sistem Ayarları → Gizlilik ve Güvenlik → Yine de Aç** ile bir kez onayla. Terminal komutu gerekmez.
 
-Android için **Akis-1.4.1-Android.apk** dosyasını indir. APK’yi telefonda aç ve **Bilinmeyen kaynaklardan yüklemeye izin ver** onayını ver; uygulama Android 6.0 ve üzerinde çalışır. Güncelleme için yeni APK’yi aynı şekilde yükle; okuma konumu ve son belge korunur.
+Android için **Akis-1.4.2-Android.apk** dosyasını indir. APK’yi telefonda aç ve **Bilinmeyen kaynaklardan yüklemeye izin ver** onayını ver; uygulama Android 6.0 ve üzerinde çalışır. Güncelleme için yeni APK’yi aynı şekilde yükle; okuma konumu ve son belge korunur.
 
 Windows için **Akis-Windows-Portable.exe** tek dosyalık sürümdür. Kurulum veya ZIP çıkarma gerekmez; dosyaya çift tıklayınca uygulama açılır. Gerekli dosyalar çalışırken her açılışa ait geçici bir klasöre çıkarılır, uygulama kapanınca bu klasör temizlenir. Tema ve hız tercihleri kullanıcı profilinde saklanır. Alternatif Windows ZIP paketini bir klasöre çıkarıp içindeki **Akis.exe** dosyasını açabilirsin; bu yöntemde yanındaki dosyalar aynı klasörde kalmalıdır.
 
-Bu 1.4.1 sürümünde Windows paketi imzasız, macOS paketi ise yalnızca ad-hoc imzalıdır ve notarized değildir. Android APK’si release anahtarıyla imzalanır ancak Google Play dışında dağıtıldığı için ilk kurulumda bilinmeyen kaynak onayı gerekir.
+Bu 1.4.2 sürümünde Windows paketi imzasız, macOS paketi ise yalnızca ad-hoc imzalıdır ve notarized değildir. Android APK’si release anahtarıyla imzalanır ancak Google Play dışında dağıtıldığı için ilk kurulumda bilinmeyen kaynak onayı gerekir.
 
 ## Bu sürümün sınırları
 

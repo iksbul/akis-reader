@@ -75,45 +75,87 @@ function cleanHeading(line) {
   return line.replace(/^#{1,6}\s+/, '').trim();
 }
 
-function pushParagraphBlocks(blocks, paragraph, start, isMarkdown) {
-  const raw = String(paragraph || '');
-  if (!raw.trim()) return;
-  const lines = raw.split('\n');
-  let cursor = 0;
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
-    const lineStart = start + cursor;
-    const lineEnd = lineStart + line.length;
-    const trimmed = line.trim();
-    if (trimmed) {
-      const heading = isMarkdown && isHeading(trimmed);
-      blocks.push({
-        type: heading ? 'heading' : 'paragraph',
-        text: heading ? cleanHeading(trimmed) : line,
-        start: lineStart,
-        end: lineEnd,
-      });
-    }
-    cursor += line.length;
-    if (index < lines.length - 1) cursor += 1; // newline
+export function pdfPageStarts(pageTexts) {
+  const pages = Array.isArray(pageTexts) ? pageTexts : [];
+  const starts = [];
+  let offset = 0;
+  for (let index = 0; index < pages.length; index += 1) {
+    starts.push(offset);
+    offset += String(pages[index] || '').length + (index < pages.length - 1 ? 2 : 0);
   }
+  return starts;
+}
+
+function pageNumberAt(starts, position) {
+  if (!Array.isArray(starts) || !starts.length) return null;
+  let page = 1;
+  for (let index = 1; index < starts.length; index += 1) {
+    if (position >= starts[index]) page = index + 1;
+    else break;
+  }
+  return page;
+}
+
+// Keep the source's line breaks inside a single block: splitting every line
+// into its own paragraph would invent breaks the PDF/text never had.
+function pushParagraphBlocks(blocks, paragraph, start, isMarkdown, pageStarts) {
+  const raw = String(paragraph || '');
+  const leading = raw.length - raw.trimStart().length;
+  const trailing = raw.length - raw.trimEnd().length;
+  if (leading + trailing >= raw.length) return;
+  const text = raw.slice(leading, raw.length - trailing);
+  const blockStart = start + leading;
+  const page = pageNumberAt(pageStarts, blockStart);
+  if (isMarkdown) {
+    const firstLine = text.split('\n', 1)[0];
+    if (isHeading(firstLine)) {
+      blocks.push({
+        type: 'heading',
+        text: cleanHeading(firstLine),
+        start: blockStart,
+        end: blockStart + firstLine.length,
+        page,
+      });
+      const restStart = firstLine.length;
+      const rest = text.slice(restStart);
+      const restLeading = rest.length - rest.trimStart().length;
+      const restTrailing = rest.length - rest.trimEnd().length;
+      if (restLeading + restTrailing < rest.length) {
+        const bodyText = rest.slice(restLeading, rest.length - restTrailing);
+        const bodyStart = blockStart + restStart + restLeading;
+        blocks.push({
+          type: 'paragraph',
+          text: bodyText,
+          start: bodyStart,
+          end: bodyStart + bodyText.length,
+          page: pageNumberAt(pageStarts, bodyStart),
+        });
+      }
+      return;
+    }
+  }
+  blocks.push({
+    type: 'paragraph',
+    text,
+    start: blockStart,
+    end: blockStart + text.length,
+    page,
+  });
 }
 
 export function buildBlocks(text, options = {}) {
   const source = String(text || '').replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '');
   const markdown = Boolean(options.markdown);
+  const pageStarts = options.pageStarts;
   const blocks = [];
-  const paragraphRe = /\n\s*\n+/g;
+  const paragraphRe = /\n[ \t]*\n+/g;
   let last = 0;
   let match;
   while ((match = paragraphRe.exec(source))) {
-    pushParagraphBlocks(blocks, source.slice(last, match.index), last, markdown);
+    pushParagraphBlocks(blocks, source.slice(last, match.index), last, markdown, pageStarts);
     last = match.index + match[0].length;
   }
-  pushParagraphBlocks(blocks, source.slice(last), last, markdown);
-  if (!blocks.length && source.trim()) {
-    blocks.push({ type: 'paragraph', text: source.trim(), start: 0, end: source.length });
-  }
+  pushParagraphBlocks(blocks, source.slice(last), last, markdown, pageStarts);
   return blocks;
 }
 

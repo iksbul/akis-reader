@@ -4,6 +4,7 @@ import { openPdf } from '../lib/pdf.js';
 import { closePdf } from '../lib/pdf-lifecycle.mjs';
 import {
   buildBlocks,
+  pdfPageStarts,
   clampFontSize,
   clampMobileSpeed,
   speedStep,
@@ -718,7 +719,10 @@ export function MobileApp() {
       }
 
       const markdown = ext === 'md' || ext === 'markdown';
-      const nextBlocks = buildBlocks(text, { markdown });
+      const nextBlocks = buildBlocks(text, {
+        markdown,
+        pageStarts: type === 'pdf' ? pdfPageStarts(pdf?.pageTexts) : null,
+      });
       let activeToken = sourceToken || null;
       if (window.desktop?.confirmDocument && sourceToken) {
         await window.desktop.confirmDocument(sourceToken);
@@ -972,13 +976,31 @@ export function MobileApp() {
   const pageLabel = doc.type === 'empty' ? '0 / 0' : `${Math.min(pageIndex + 1, pageCount)} / ${pageCount}`;
   const percent = doc.type === 'empty' ? 0 : Math.round(progress * 100);
   const positionLabel = mode === 'scroll' ? `%${percent} okundu` : `Sayfa ${pageLabel}`;
-  const blockNodes = blocks.map((block, index) => (
+  const renderBlock = (block, index) => (
     block.type === 'heading' ? (
       <h2 key={index} className="m-block m-heading" data-block-index={index} data-start={block.start} data-end={block.end} data-text={block.text}>{block.text}</h2>
     ) : (
       <p key={index} className="m-block m-para" data-block-index={index} data-start={block.start} data-end={block.end} data-text={block.text}>{block.text}</p>
     )
-  ));
+  );
+  const blockNodes = [];
+  if (blocks.some((block) => block.page != null)) {
+    let currentPage = null;
+    let group = [];
+    blocks.forEach((block, index) => {
+      if (currentPage !== null && block.page !== currentPage) {
+        blockNodes.push(<section className="m-pdf-page" data-page={currentPage} key={`pdf-page-${currentPage}`}>{group}</section>);
+        group = [];
+      }
+      currentPage = block.page;
+      group.push(renderBlock(block, index));
+    });
+    if (group.length) {
+      blockNodes.push(<section className="m-pdf-page" data-page={currentPage} key={`pdf-page-${currentPage}`}>{group}</section>);
+    }
+  } else {
+    blocks.forEach((block, index) => blockNodes.push(renderBlock(block, index)));
+  }
 
   return (
     <div className={`m-app m-theme-${theme}`} style={{ '--m-font-size': `${fontSize}px`, '--m-font': fontStack }}>

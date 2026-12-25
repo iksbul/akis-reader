@@ -220,6 +220,13 @@ html, body {
   white-space: pre-wrap;
   break-inside: auto;
 }
+.m-pdf-page {
+  margin: 0;
+}
+.m-pdf-page + .m-pdf-page {
+  margin-top: 2em;
+  break-before: column;
+}
 .m-heading {
   font-size: 1.25em;
   line-height: 1.35;
