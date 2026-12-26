@@ -662,6 +662,7 @@ export function MobileApp() {
   useEffect(() => {
     if (mode !== 'scroll' || !running || doc.type === 'empty') return;
     const el = scrollRef.current;
+    const content = contentRef.current;
     if (!el) return;
     const limit = el.scrollHeight - el.clientHeight;
     if (limit <= 1) { setRunning(false); return; }
@@ -674,14 +675,26 @@ export function MobileApp() {
       const dt = Math.min(120, now - last);
       last = now;
       const max = el.scrollHeight - el.clientHeight;
-      if (el.scrollTop >= max - 0.5) { setRunning(false); return; }
+      if (el.scrollTop + carry >= max - 0.5) {
+        el.scrollTop = max;
+        if (content) content.style.transform = '';
+        setRunning(false);
+        return;
+      }
       const next = autoScrollDelta(carry, pxPerSecond, dt);
       carry = next.carry;
-      if (next.whole >= 1) el.scrollTop = Math.min(max, el.scrollTop + next.whole);
+      const whole = Math.min(max, el.scrollTop + next.whole);
+      if (whole !== el.scrollTop) el.scrollTop = whole;
+      // WebViews round scrollTop to whole pixels; a sub-pixel GPU transform
+      // carries the remainder so text glides instead of stepping 1px at a time.
+      if (content) content.style.transform = carry > 0.05 ? `translate3d(0, ${-carry.toFixed(2)}px, 0)` : '';
       raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      if (content) content.style.transform = '';
+    };
   }, [mode, running, speed, doc.type, doc.text, totalWords]);
 
   useEffect(() => {
