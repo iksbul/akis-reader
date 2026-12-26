@@ -17,6 +17,8 @@ import {
   scrollProgress,
   clampScrollTop,
   autoScrollPxPerSecond,
+  autoScrollDelta,
+  pdfPageFromOffset,
 } from '../src/mobile/mobile-reader.mjs';
 
 test('clampFontSize clamps to mobile range and rounds', () => {
@@ -123,4 +125,32 @@ test('autoScrollPxPerSecond converts reading speed using rendered height', () =>
   // Speed is clamped to the supported range and empty docs stay safe.
   assert.equal(autoScrollPxPerSecond(4000, 1000, 10), (60 / 60) * 4);
   assert.equal(autoScrollPxPerSecond(0, 0, 180), 0);
+});
+
+test('autoScrollDelta carries sub-pixel motion so 120 wpm never stalls', () => {
+  // 120 wpm on a 231997px / 21665-word PDF is ~21.4px/s (~0.36px per frame).
+  const pxPerSecond = autoScrollPxPerSecond(231997, 21665, 120);
+  let carry = 0;
+  let moved = 0;
+  for (let frame = 0; frame < 60; frame += 1) {
+    const next = autoScrollDelta(carry, pxPerSecond, 1000 / 60);
+    carry = next.carry;
+    moved += next.whole;
+  }
+  assert.ok(Math.abs(moved - pxPerSecond) <= 1, `expected ~${pxPerSecond}px in 1s, got ${moved}px`);
+  assert.equal(autoScrollDelta(0.8, 0, 0).whole, 0);
+  assert.equal(autoScrollDelta(0.8, 0, 0).carry, 0.8);
+  assert.equal(autoScrollDelta(-1, -5, -10).whole, 0);
+});
+
+test('pdfPageFromOffset reports the real PDF page for a text offset', () => {
+  const p1 = 'Birinci sayfa';
+  const p2 = 'İkinci sayfa';
+  const p3 = 'Üçüncü sayfa';
+  const starts = pdfPageStarts(['', p1, '', p2, p3]);
+  // Pages 1 and 3 are empty; text sits on PDF pages 2, 4 and 5.
+  assert.equal(pdfPageFromOffset(starts, starts[1]), 2);
+  assert.equal(pdfPageFromOffset(starts, starts[3]), 4);
+  assert.equal(pdfPageFromOffset(starts, starts[4]), 5);
+  assert.equal(pdfPageFromOffset(null, 10), null);
 });

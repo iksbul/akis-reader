@@ -67,6 +67,16 @@ export function autoScrollPxPerSecond(contentHeight, wordCount, wpm) {
   return (speed / 60) * (height / words);
 }
 
+// Mobile WebViews quantize scrollTop to whole CSS pixels, so sub-pixel per
+// frame increments are silently dropped at low WPM. Carry the remainder
+// between frames to keep the average speed accurate from 60 to 450 WPM.
+export function autoScrollDelta(carry, pxPerSecond, dtMs) {
+  const total = (Math.max(0, Number(carry)) || 0)
+    + ((Math.max(0, Number(pxPerSecond)) || 0) * (Math.max(0, Number(dtMs)) || 0)) / 1000;
+  const whole = Math.floor(total);
+  return { whole, carry: total - whole };
+}
+
 function isHeading(line) {
   return /^#{1,6}\s+/.test(line);
 }
@@ -94,6 +104,10 @@ function pageNumberAt(starts, position) {
     else break;
   }
   return page;
+}
+
+export function pdfPageFromOffset(pageStarts, offset) {
+  return pageNumberAt(pageStarts, Math.max(0, Number(offset) || 0));
 }
 
 // Keep the source's line breaks inside a single block: splitting every line

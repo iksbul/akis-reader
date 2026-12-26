@@ -19,6 +19,8 @@ import {
   scrollProgress,
   clampScrollTop,
   autoScrollPxPerSecond,
+  autoScrollDelta,
+  pdfPageFromOffset,
 } from './mobile-reader.mjs';
 import {
   loadStoredDocument,
@@ -92,6 +94,11 @@ function offsetFromRect(pagesEl, pageWindowRect, paddingX, sampleY) {
     if (pos) { range = doc.createRange(); range.setStart(pos.offsetNode, pos.offset); range.collapse(true); }
   }
   if (!range) return null;
+  // Chromium's caret hit-testing can return a stale first-column fragment at
+  // its original layout position when a multi-column page window is translated
+  // far to the right. Reject only carets farther than one whole window away.
+  const caretRect = range.getBoundingClientRect();
+  if (caretRect && caretRect.left < pageWindowRect.left - (pageWindowRect.width || 1)) return null;
   let node = range.startContainer;
   const el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
   const blockEl = el?.closest?.('[data-block-index]');
@@ -168,6 +175,7 @@ export function MobileApp() {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState('');
   const [restoreTick, setRestoreTick] = useState(0);
+  const [pdfPage, setPdfPage] = useState(null);
   const [fontSize, setFontSize] = useState(settings.fontSize);
   const [speed, setSpeed] = useState(settings.speed);
   const [theme, setTheme] = useState(settings.theme);
@@ -220,6 +228,8 @@ export function MobileApp() {
   useEffect(() => () => { clearTimeout(saveTimerRef.current); clearTimeout(toastTimerRef.current); clearTimeout(turnTimerRef.current); }, []);
 
   const totalWords = useMemo(() => countWords(doc.text), [doc.text]);
+  const pdfStarts = useMemo(() => (doc.type === 'pdf' ? pdfPageStarts(doc.pdf?.pageTexts) : null), [doc.type, doc.pdf]);
+  const pdfTotalPages = doc.type === 'pdf' ? (doc.pdf?.pageTexts?.length || null) : null;
   const pageProgress = pageCount > 1 ? pageIndex / (pageCount - 1) : (doc.type === 'empty' ? 0 : 1);
   const progress = doc.type === 'empty' ? 0 : (mode === 'scroll' ? scrollRatio : pageProgress);
   const fontStack = (FONTS.find((f) => f.id === font) || FONTS[0]).stack;
@@ -385,6 +395,12 @@ export function MobileApp() {
     const ratio = count > 1 ? idx / (count - 1) : 0;
     return offsetFromProgress(ratio, totalLengthRef.current);
   }, [getLayoutMetrics, sampleOffsetAtPage, sampleOffsetAtScroll]);
+
+  const updatePdfPage = useCallback((offset) => {
+    if (!pdfStarts) { setPdfPage((prev) => (prev === null ? prev : null)); return; }
+    const value = pdfPageFromOffset(pdfStarts, offset != null ? offset : currentOffset());
+    setPdfPage((prev) => (prev === value ? prev : value));
+  }, [currentOffset, pdfStarts]);
 
   const applyLayout = useCallback((options = {}) => {
     const anchor = options.anchorOffset != null
@@ -584,9 +600,20 @@ export function MobileApp() {
         setScrollRatio(next);
       }
       if (next >= 1) setRunning(false);
+      updatePdfPage();
       schedulePersist(1500);
     });
-  }, [schedulePersist]);
+  }, [schedulePersist, updatePdfPage]);
+
+  useEffect(() => {
+    if (!pdfStarts || doc.type === 'empty') return;
+    let f1 = 0;
+    let f2 = 0;
+    f1 = requestAnimationFrame(() => {
+      f2 = requestAnimationFrame(() => updatePdfPage());
+    });
+    return () => { cancelAnimationFrame(f1); cancelAnimationFrame(f2); };
+  }, [pdfStarts, doc.type, doc.name, mode, pageIndex, pageCount, fontSize, font, updatePdfPage]);
 
   useEffect(() => {
     if (doc.type !== 'empty') schedulePersist();
@@ -640,6 +667,7 @@ export function MobileApp() {
     if (limit <= 1) { setRunning(false); return; }
     let raf = 0;
     let last = 0;
+    let carry = 0;
     const pxPerSecond = autoScrollPxPerSecond(el.scrollHeight, totalWords, speed);
     const step = (now) => {
       if (!last) last = now;
@@ -647,7 +675,9 @@ export function MobileApp() {
       last = now;
       const max = el.scrollHeight - el.clientHeight;
       if (el.scrollTop >= max - 0.5) { setRunning(false); return; }
-      el.scrollTop = Math.min(max, el.scrollTop + (pxPerSecond * dt) / 1000);
+      const next = autoScrollDelta(carry, pxPerSecond, dt);
+      carry = next.carry;
+      if (next.whole >= 1) el.scrollTop = Math.min(max, el.scrollTop + next.whole);
       raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
@@ -989,14 +1019,24 @@ export function MobileApp() {
     let group = [];
     blocks.forEach((block, index) => {
       if (currentPage !== null && block.page !== currentPage) {
-        blockNodes.push(<section className="m-pdf-page" data-page={currentPage} key={`pdf-page-${currentPage}`}>{group}</section>);
+        blockNodes.push(
+          <section className="m-pdf-page" data-page={currentPage} key={`pdf-page-${currentPage}`}>
+            <div className="m-pdf-page-head">Sayfa {currentPage}</div>
+            {group}
+          </section>,
+        );
         group = [];
       }
       currentPage = block.page;
       group.push(renderBlock(block, index));
     });
     if (group.length) {
-      blockNodes.push(<section className="m-pdf-page" data-page={currentPage} key={`pdf-page-${currentPage}`}>{group}</section>);
+      blockNodes.push(
+        <section className="m-pdf-page" data-page={currentPage} key={`pdf-page-${currentPage}`}>
+          <div className="m-pdf-page-head">Sayfa {currentPage}</div>
+          {group}
+        </section>,
+      );
     }
   } else {
     blocks.forEach((block, index) => blockNodes.push(renderBlock(block, index)));
@@ -1074,6 +1114,11 @@ export function MobileApp() {
           <ChevronLeft size={20} />
         </button>
         <div className="m-page-info">
+          {pdfTotalPages && (
+            <span className="m-pdf-indicator" aria-label="PDF sayfası" data-pdf-page={pdfPage ?? 1}>
+              PDF Sayfa {pdfPage ?? 1} / {pdfTotalPages}
+            </span>
+          )}
           <span className="m-page-label">{positionLabel}</span>
           <div className="m-progress"><span className="m-progress-bar" style={{ width: `${percent}%` }} /></div>
         </div>
